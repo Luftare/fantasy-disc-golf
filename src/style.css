@@ -389,6 +389,31 @@ body,
   white-space: nowrap;
 }
 
+#basket-toast {
+  position: absolute;
+  top: calc(22% + var(--safe-top));
+  left: 50%;
+  transform: translate(-50%, -12px);
+  padding: 12px 22px;
+  border-radius: 16px;
+  background: rgba(40, 90, 48, 0.92);
+  border: 1px solid rgba(180, 240, 140, 0.45);
+  color: #e8ffe0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
+}
+
+#basket-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 .joystick {
   position: absolute;
   bottom: calc(28px + var(--safe-bottom));

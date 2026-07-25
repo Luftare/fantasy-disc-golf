@@ -17,6 +17,11 @@ import { createDiscGeometry, createDiscStamp, disposeDiscGeometries, updateDiscS
 import { createTerrain, type Terrain } from "./terrain";
 import { placeCourseProps, isInsideOakCanopy, OAK_CANOPY_DAMP, type CourseProps } from "./courseProps";
 import {
+  BASKET_DAMP,
+  BASKET_SCORE_HOLD_MS,
+  isInsideBasketTrigger,
+} from "./basket";
+import {
   loadTerrainTextures,
   setupMeadowEnvironment,
   type MeadowAtmosphere,
@@ -72,6 +77,9 @@ export class Game {
   private canvasTap:
     | { x: number; y: number; t: number; id: number }
     | null = null;
+  private basketHoldMs = 0;
+  private scoredBasket = false;
+  private basketToastTimer = 0;
 
   private readonly throwBtn: HTMLButtonElement;
   private readonly discBag: DiscBag;
@@ -332,6 +340,8 @@ export class Game {
     window.clearTimeout(this.pendingThrowTimer);
     this.pendingThrowTimer = 0;
     this.didThrow = false;
+    this.basketHoldMs = 0;
+    this.scoredBasket = false;
     this.setCenterMode("throw");
     this.flight.onReset();
     this.discBody.velocity.setZero();
@@ -406,6 +416,7 @@ export class Game {
     if (this.didThrow) {
       this.flight.tick(this.discBody, dt);
       this.applyOakCanopyDrag(dt);
+      this.applyBasketInteraction(dt);
     }
 
     this.world.step(1 / 60, dt, 3);
@@ -432,6 +443,52 @@ export class Game {
     const factor = Math.pow(OAK_CANOPY_DAMP, dt * 60);
     this.discBody.velocity.x *= factor;
     this.discBody.velocity.z *= factor;
+  }
+
+  /**
+   * Demo basket: damp while in the chains cylinder; after ~1s still inside, score.
+   */
+  private applyBasketInteraction(dt: number) {
+    const baskets = this.courseProps?.baskets;
+    if (!baskets?.length) return;
+
+    const p = this.discBody.position;
+    let inside = false;
+    for (const b of baskets) {
+      if (isInsideBasketTrigger(b.trigger, p.x, p.y, p.z)) {
+        inside = true;
+        break;
+      }
+    }
+
+    if (!inside) {
+      this.basketHoldMs = 0;
+      return;
+    }
+
+    const factor = Math.pow(BASKET_DAMP, dt * 60);
+    this.discBody.velocity.x *= factor;
+    this.discBody.velocity.z *= factor;
+
+    if (this.scoredBasket) return;
+
+    this.basketHoldMs += dt * 1000;
+    if (this.basketHoldMs >= BASKET_SCORE_HOLD_MS) {
+      this.scoredBasket = true;
+      this.onBasketScore();
+    }
+  }
+
+  private onBasketScore() {
+    const toast = document.getElementById("basket-toast");
+    if (toast) {
+      toast.textContent = "Basket!";
+      toast.classList.add("is-visible");
+      window.clearTimeout(this.basketToastTimer);
+      this.basketToastTimer = window.setTimeout(() => {
+        toast.classList.remove("is-visible");
+      }, 2200);
+    }
   }
 
   private onCanvasPointerDown = (e: PointerEvent) => {

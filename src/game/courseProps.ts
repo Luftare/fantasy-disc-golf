@@ -2,6 +2,7 @@ import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { TerrainTextures } from "./environment";
+import { createBasket, type Basket } from "./basket";
 
 /** Flip to `true` to visualize oak canopy hitboxes. */
 export const DEBUG_OAK_HITBOXES = false;
@@ -26,6 +27,7 @@ export type OakCanopy = {
 export type CourseProps = {
   group: THREE.Group;
   oakCanopies: OakCanopy[];
+  baskets: Basket[];
   /** Debug mesh group (empty if debug is off) */
   debugGroup: THREE.Group;
 };
@@ -75,6 +77,9 @@ const ROCK_XZ: XZ[] = [
   [-6.024, 29.384],
   [-12.713, 21.041],
 ];
+
+/** Temporary: on the landmark hill so it's easy to spot. */
+const BASKET_SPOTS: XZ[] = [[-14, 6]];
 
 function cloneTemplate(src: THREE.Object3D): THREE.Object3D {
   const root = src.clone(true);
@@ -221,6 +226,7 @@ export async function placeCourseProps(
   debugGroup.visible = DEBUG_OAK_HITBOXES;
 
   const oakCanopies: OakCanopy[] = [];
+  const baskets: Basket[] = [];
 
   const onIsland = (x: number, z: number) =>
     !islandMask || islandMask(x, z) > 0.28;
@@ -312,7 +318,13 @@ export async function placeCourseProps(
     );
   }
 
+  for (const [x, z] of BASKET_SPOTS) {
+    if (!onIsland(x, z)) continue;
+    const y = sampleHeight(x, z);
+    baskets.push(createBasket(scene, world, x, y, z));
+  }
+
   group.add(debugGroup);
   scene.add(group);
-  return { group, oakCanopies, debugGroup };
+  return { group, oakCanopies, baskets, debugGroup };
 }
