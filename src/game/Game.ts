@@ -12,6 +12,7 @@ import {
   type DiscStats,
 } from "./constants";
 import { DiscFlight, getThrowVelocity } from "./discFlight";
+import { DiscBag } from "../ui/DiscBag";
 import { Joystick } from "../ui/Joystick";
 import { PlayerControls } from "../ui/PlayerControls";
 import {
@@ -56,7 +57,7 @@ export class Game {
   private raf = 0;
 
   private readonly throwBtn: HTMLButtonElement;
-  private readonly discBtn: HTMLButtonElement;
+  private readonly discBag: DiscBag;
   private readonly thumbEl: HTMLElement;
   private readonly thumbCanvas: HTMLCanvasElement;
   private readonly speedLabel: HTMLElement;
@@ -119,7 +120,6 @@ export class Game {
     );
 
     this.throwBtn = document.getElementById("throw-btn") as HTMLButtonElement;
-    this.discBtn = document.getElementById("disc-btn") as HTMLButtonElement;
     this.thumbEl = document.getElementById("throw-thumbnail")!;
     this.thumbCanvas = document.getElementById(
       "throw-thumb-canvas",
@@ -133,8 +133,18 @@ export class Game {
       },
     });
 
+    this.discBag = new DiscBag({
+      discs: DISC_LIST,
+      selected: this.currentDisc,
+      canSelect: () =>
+        !this.didThrow && !this.pendingThrowTimer && !this.throwUiOpen,
+      onSelect: (disc, index) => {
+        this.discIndex = index;
+        this.applyDiscSelection(disc);
+      },
+    });
+
     this.throwBtn.addEventListener("click", () => this.onCenterButton());
-    this.discBtn.addEventListener("click", () => this.cycleDisc());
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
@@ -227,24 +237,20 @@ export class Game {
       this.throwBtn.textContent = "Reset";
       this.throwBtn.setAttribute("aria-label", "Reset disc");
       this.throwBtn.classList.add("is-reset");
+      this.discBag.setEnabled(false);
     } else {
       this.throwBtn.textContent = "Throw";
       this.throwBtn.setAttribute("aria-label", "Open throw");
       this.throwBtn.classList.remove("is-reset");
+      this.discBag.setEnabled(true);
     }
-  }
-
-  private cycleDisc() {
-    if (this.didThrow || this.pendingThrowTimer || this.throwUiOpen) return;
-    this.discIndex = (this.discIndex + 1) % DISC_LIST.length;
-    this.applyDiscSelection(DISC_LIST[this.discIndex]);
   }
 
   private applyDiscSelection(disc: DiscStats) {
     this.currentDisc = disc;
     this.flight.setDisc(disc);
     this.discMat.color.set(disc.color);
-    this.discBtn.textContent = disc.label;
+    this.discBag.setSelected(this.discIndex);
     document.documentElement.style.setProperty("--disc", disc.color);
   }
 
@@ -420,6 +426,7 @@ export class Game {
     this.moveStick.dispose();
     this.lookStick.dispose();
     this.throwPad.dispose();
+    this.discBag.dispose();
     this.renderer.dispose();
   }
 }

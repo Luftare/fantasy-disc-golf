@@ -48,22 +48,264 @@ body,
   pointer-events: auto;
 }
 
-#disc-btn {
+#disc-bag {
+  --disc-w: 76px;
+  --disc-h: 22px;
+  --spread-size: min(104px, 22vw);
+  /* Corner hit-target only — discs use position:fixed so open/close
+     stay in one coordinate space (avoids a snap when the name returns). */
   position: absolute;
-  top: calc(16px + var(--safe-top));
-  right: calc(16px + var(--safe-right));
-  border: 1px solid var(--panel-border);
-  background: var(--panel);
-  color: var(--text);
-  border-radius: 14px;
-  padding: 12px 16px;
-  font-size: 14px;
+  top: calc(14px + var(--safe-top));
+  right: calc(14px + var(--safe-right));
+  width: 86px;
+  height: 70px;
+  z-index: 4;
+  touch-action: manipulation;
+}
+
+#disc-bag.is-open,
+#disc-bag.is-closing {
+  z-index: 30;
+}
+
+#disc-bag.is-disabled {
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.disc-bag__stage {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 14, 10, 0.28);
+  backdrop-filter: blur(1.5px);
+}
+
+#disc-bag.is-open .disc-bag__stage {
+  display: block;
+}
+
+.disc-bag__stack {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.disc-bag__disc {
+  position: fixed;
+  top: calc(14px + var(--safe-top) + 22px);
+  right: calc(14px + var(--safe-right) + 4px);
+  left: auto;
+  width: var(--disc-w);
+  height: var(--disc-h);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transform-origin: center center;
+  transform: translate3d(
+      calc(var(--i) * -3px),
+      calc(var(--i) * 5px),
+      0
+    )
+    rotate(calc(var(--i) * -4deg));
+  transition:
+    top 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    left 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    right 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    width 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    height 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    transform 0.45s cubic-bezier(0.22, 0.9, 0.28, 1),
+    filter 0.3s ease;
+  z-index: calc(10 + var(--i));
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.28));
+}
+
+/* Spread as a 2×2 grid — discs upright, labels upright below */
+#disc-bag.is-open .disc-bag__disc {
+  top: calc(
+    38% + (var(--row) - 0.5) * (var(--spread-size) + 58px)
+  );
+  left: calc(
+    50% + (var(--col) - 0.5) * (var(--spread-size) + 44px)
+  );
+  right: auto;
+  width: var(--spread-size);
+  height: var(--spread-size);
+  transform: translate(-50%, -50%);
+  z-index: calc(20 + var(--i));
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.4));
+}
+
+#disc-bag.is-closing .disc-bag__info {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
+#disc-bag.is-closing .disc-bag__stamp {
+  opacity: 0;
+}
+
+#disc-bag.is-open .disc-bag__disc.is-selected {
+  z-index: 40;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.disc-bag__disc.is-selected {
+  z-index: 30;
+}
+
+.disc-bag__rim,
+.disc-bag__face {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  transition: inset 0.45s cubic-bezier(0.22, 0.9, 0.28, 1);
+}
+
+.disc-bag__rim {
+  /* 50% less dark than a full black mix — half-way toward the disc color */
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in srgb, var(--disc-color) 78%, black) 0%,
+    color-mix(in srgb, var(--disc-color) 68%, black) 70%,
+    color-mix(in srgb, var(--disc-color) 58%, black) 100%
+  );
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.22);
+}
+
+.disc-bag__face {
+  display: grid;
+  place-items: center;
+  inset: var(--rim-collapsed, 2px);
+  overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse 55% 70% at 35% 30%,
+      rgba(255, 255, 255, 0.35),
+      transparent 55%
+    ),
+    radial-gradient(
+      ellipse at 50% 50%,
+      color-mix(in srgb, var(--disc-color) 88%, white),
+      var(--disc-color) 55%,
+      color-mix(in srgb, var(--disc-color) 70%, black)
+    );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--disc-color) 55%, black);
+}
+
+#disc-bag.is-open .disc-bag__face {
+  inset: var(--rim-open, 6px);
+}
+
+#disc-bag.is-closing .disc-bag__face {
+  inset: var(--rim-collapsed, 2px);
+}
+
+.disc-bag__stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transform: rotate(var(--stamp-rot, 0deg));
+  opacity: 0;
+  transition: opacity 0.25s ease 0.1s;
+  user-select: none;
+}
+
+#disc-bag.is-open .disc-bag__stamp {
+  opacity: 1;
+}
+
+.disc-bag__stamp-name {
+  font-family: "Avenir Next Condensed", "Avenir Next", "Segoe UI", sans-serif;
+  font-size: clamp(8px, 2vw, 11px);
   font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+}
+
+.disc-bag__stamp-nums {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 2px;
+  overflow: hidden;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: clamp(6px, 1.5vw, 8px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1;
+}
+
+.disc-bag__stamp-num {
+  display: grid;
+  place-items: center;
+  min-width: 0.9em;
+  padding: 2px 3px;
+  border-right: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.disc-bag__stamp-num:last-child {
+  border-right: none;
+}
+
+.disc-bag__info {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  transform: translateX(-50%) translateY(-4px);
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.25s ease 0.12s,
+    transform 0.35s cubic-bezier(0.22, 0.9, 0.28, 1) 0.08s;
+}
+
+#disc-bag.is-open .disc-bag__info {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.disc-bag__type {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
   letter-spacing: 0.02em;
-  max-width: min(200px, 46vw);
+  color: var(--text);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+}
+
+.disc-bag__hint {
+  position: absolute;
+  right: 0;
+  top: -2px;
+  max-width: 140px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+#disc-bag.is-open .disc-bag__hint,
+#disc-bag.is-closing .disc-bag__hint {
+  opacity: 0;
 }
 
 #throw-btn {

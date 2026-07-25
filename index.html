@@ -16,9 +16,17 @@
       <canvas id="game-canvas"></canvas>
 
       <div id="hud">
-        <button id="disc-btn" type="button" aria-label="Select disc">
-          Stable Driver
-        </button>
+        <div
+          id="disc-bag"
+          class="disc-bag"
+          role="listbox"
+          aria-label="Disc bag"
+          aria-expanded="false"
+        >
+          <div class="disc-bag__stage" aria-hidden="true"></div>
+          <div class="disc-bag__stack"></div>
+          <div class="disc-bag__hint">Stable Driver</div>
+        </div>
 
         <div id="throw-thumbnail" class="hidden" aria-hidden="true">
           <canvas id="throw-thumb-canvas" width="96" height="96"></canvas>

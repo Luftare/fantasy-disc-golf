@@ -1,4 +1,7 @@
 export type DiscStats = {
+  /** Short stamp name printed on the disc */
+  name: string;
+  /** Type label shown under the disc in the bag */
   label: string;
   color: string;
   speed: number;
@@ -7,17 +10,19 @@ export type DiscStats = {
   fade: number;
 };
 
-/** Ported from Luftare/frisbee-golf-demo discs */
+/** Ported flight numbers from Luftare/frisbee-golf-demo */
 export const DISCS = {
   stableDriver: {
+    name: "Northwind",
     label: "Stable Driver",
     color: "#c0f",
     speed: 13,
     glide: 4,
-    turn: -0.8,
-    fade: 3.5,
+    turn: -1,
+    fade: 4,
   },
   unstableDriver: {
+    name: "Wildfire",
     label: "Unstable Driver",
     color: "#f52",
     speed: 12,
@@ -26,6 +31,7 @@ export const DISCS = {
     fade: 3,
   },
   midrange: {
+    name: "Compass",
     label: "Midrange",
     color: "#2fa",
     speed: 5,
@@ -34,6 +40,7 @@ export const DISCS = {
     fade: 2,
   },
   putter: {
+    name: "Anchor",
     label: "Putter",
     color: "#755",
     speed: 2,

@@ -43,7 +43,7 @@ export const AERO = {
   /** vRel span over which fade ramps to full (wider = gentler handoff) */
   fadeRamp: 0.5,
   /** Bank rate per negative turn rating point at full turn weight (rad/s) */
-  turnRate: 0.4,
+  turnRate: 0.32,
   /** Extra turn per unit of overspeed beyond ~1.15x rated */
   turnOverspeedBoost: 2.5,
   /** Climbing (dir.y > 0) strengthens fade; descending weakens it */
@@ -62,7 +62,7 @@ export const AERO = {
    */
   rightBankPersist: 0.9,
   /** |turn| at which right-bank fade suppression is full */
-  rightBankPersistRef: 2.0,
+  rightBankPersistRef: 2.5,
   /** Reference speed (m/s) for a disc: sRefBase + speed rating */
   sRefBase: 9,
 };
