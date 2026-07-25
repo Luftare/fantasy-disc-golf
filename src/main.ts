@@ -1,21 +1,38 @@
 import { Game } from "./game/Game";
 
-/** Block pinch / double-tap zoom on iOS Safari. */
+/**
+ * Block pinch / double-tap zoom on iOS Safari.
+ * Double-tap zoom must be stopped on touchstart of the 2nd tap — touchend is too late.
+ */
 function lockViewportZoom() {
-  const block = (e: Event) => e.preventDefault();
-  document.addEventListener("gesturestart", block, { passive: false });
-  document.addEventListener("gesturechange", block, { passive: false });
-  document.addEventListener("gestureend", block, { passive: false });
-
   let lastTouchEnd = 0;
+
+  const blockGesture = (e: Event) => e.preventDefault();
+  document.addEventListener("gesturestart", blockGesture, { passive: false });
+  document.addEventListener("gesturechange", blockGesture, { passive: false });
+  document.addEventListener("gestureend", blockGesture, { passive: false });
+
   document.addEventListener(
-    "touchend",
+    "touchstart",
     (e) => {
-      const now = Date.now();
-      if (now - lastTouchEnd <= 320) e.preventDefault();
-      lastTouchEnd = now;
+      if (e.touches.length > 1) {
+        e.preventDefault();
+        return;
+      }
+      // Rapid second tap — prevent Safari's double-tap zoom
+      if (Date.now() - lastTouchEnd <= 350) {
+        e.preventDefault();
+      }
     },
     { passive: false },
+  );
+
+  document.addEventListener(
+    "touchend",
+    () => {
+      lastTouchEnd = Date.now();
+    },
+    { passive: true },
   );
 
   document.addEventListener(

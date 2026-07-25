@@ -17,11 +17,21 @@ export class Joystick {
     this.knob = el.querySelector(".joystick__knob")!;
     this.maxTravel = maxTravel;
 
+    // iOS Safari double-tap zoom: touchend preventDefault is required on the control.
+    // Do not preventDefault all touchstarts — that can suppress pointer events.
+    el.addEventListener("touchend", this.killBrowserZoom, { passive: false });
+    el.addEventListener("touchcancel", this.killBrowserZoom, { passive: false });
+    el.addEventListener("touchmove", this.killBrowserZoom, { passive: false });
+
     el.addEventListener("pointerdown", this.onDown);
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
     window.addEventListener("pointercancel", this.onUp);
   }
+
+  private readonly killBrowserZoom = (e: TouchEvent) => {
+    e.preventDefault();
+  };
 
   private onDown = (e: PointerEvent) => {
     if (this.activeId !== null) return;
@@ -59,6 +69,9 @@ export class Joystick {
   }
 
   dispose() {
+    this.el.removeEventListener("touchend", this.killBrowserZoom);
+    this.el.removeEventListener("touchcancel", this.killBrowserZoom);
+    this.el.removeEventListener("touchmove", this.killBrowserZoom);
     this.el.removeEventListener("pointerdown", this.onDown);
     window.removeEventListener("pointermove", this.onMove);
     window.removeEventListener("pointerup", this.onUp);

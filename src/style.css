@@ -392,6 +392,14 @@ body,
   bottom: calc(28px + var(--safe-bottom));
   width: 128px;
   height: 128px;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.joystick,
+.joystick * {
+  touch-action: none;
 }
 
 #joystick-left {
