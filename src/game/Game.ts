@@ -30,10 +30,9 @@ import { DiscBag } from "../ui/DiscBag";
 import { Joystick } from "../ui/Joystick";
 import { PlayerControls } from "../ui/PlayerControls";
 import {
-  ThrowPad,
-  drawThrowThumbnail,
+  evaluateScreenThrow,
   type ThrowResult,
-} from "../ui/ThrowPad";
+} from "../ui/throwGesture";
 
 const DISC_LIST = Object.values(DISCS) as DiscStats[];
 
@@ -51,7 +50,6 @@ export class Game {
   private readonly controls: PlayerControls;
   private readonly moveStick: Joystick;
   private readonly lookStick: Joystick;
-  private readonly throwPad: ThrowPad;
 
   private readonly discMesh: THREE.Mesh;
   private readonly discStamp: THREE.Mesh;
@@ -68,13 +66,11 @@ export class Game {
   private readonly lookDir = new THREE.Vector3();
 
   private didThrow = false;
-  private throwUiOpen = false;
-  private pendingThrowTimer = 0;
   private pendingOrientation = { pitch: 0, roll: 0 };
   private currentDisc: DiscStats = DEFAULT_DISC;
   private discIndex = DISC_LIST.indexOf(DEFAULT_DISC);
   private raf = 0;
-  private canvasTap:
+  private pointerGesture:
     | { x: number; y: number; t: number; id: number }
     | null = null;
   private basketHoldMs = 0;
@@ -82,9 +78,6 @@ export class Game {
   private basketToastTimer = 0;
 
   private readonly discBag: DiscBag;
-  private readonly thumbEl: HTMLElement;
-  private readonly thumbCanvas: HTMLCanvasElement;
-  private readonly speedLabel: HTMLElement;
 
   static async create(canvas: HTMLCanvasElement): Promise<Game> {
     const textures = await loadTerrainTextures();
@@ -164,24 +157,10 @@ export class Game {
       document.getElementById("joystick-right")!,
     );
 
-    this.thumbEl = document.getElementById("throw-thumbnail")!;
-    this.thumbCanvas = document.getElementById(
-      "throw-thumb-canvas",
-    ) as HTMLCanvasElement;
-    this.speedLabel = document.getElementById("throw-speed-label")!;
-
-    this.throwPad = new ThrowPad({
-      onThrow: (r) => this.commitThrow(r),
-      onCancel: () => {
-        this.throwUiOpen = false;
-      },
-    });
-
     this.discBag = new DiscBag({
       discs: DISC_LIST,
       selected: this.currentDisc,
-      canSelect: () =>
-        !this.didThrow && !this.pendingThrowTimer && !this.throwUiOpen,
+      canSelect: () => !this.didThrow,
       onSelect: (disc, index) => {
         this.discIndex = index;
         this.applyDiscSelection(disc);
@@ -229,14 +208,6 @@ export class Game {
     return terrain;
   }
 
-  private onCenterButton() {
-    if (this.didThrow || this.pendingThrowTimer) {
-      this.resetDisc();
-      return;
-    }
-    this.openThrowUi();
-  }
-
   private setCenterMode(mode: "throw" | "reset") {
     if (mode === "reset") {
       this.discBag.setEnabled(false);
@@ -255,46 +226,18 @@ export class Game {
     document.documentElement.style.setProperty("--disc", disc.color);
   }
 
-  private openThrowUi() {
-    if (this.didThrow || this.pendingThrowTimer) return;
-    this.throwUiOpen = true;
-    this.throwPad.open();
-  }
-
-  private commitThrow(result: ThrowResult) {
-    this.throwPad.close();
-    this.throwUiOpen = false;
-    this.pendingOrientation.pitch = result.pitch;
-    this.pendingOrientation.roll = result.roll;
-    this.setCenterMode("reset");
-
-    drawThrowThumbnail(this.thumbCanvas, result.roll);
-    this.speedLabel.textContent = result.speedLabel;
-    this.thumbEl.classList.remove("hidden");
-    this.thumbEl.classList.add("spawn-from-pad");
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        this.thumbEl.classList.remove("spawn-from-pad");
-      });
-    });
-
-    window.clearTimeout(this.pendingThrowTimer);
-    this.pendingThrowTimer = window.setTimeout(() => {
-      this.pendingThrowTimer = 0;
-      this.performThrow(result.power);
-    }, 1000);
-  }
-
-  private performThrow(power: number) {
+  private performThrow(result: ThrowResult) {
     if (this.didThrow) return;
     this.didThrow = true;
+    this.pendingOrientation.pitch = result.pitch;
+    this.pendingOrientation.roll = result.roll;
     this.setCenterMode("reset");
 
     this.camera.getWorldDirection(this.lookDir);
     this.throwDir.set(this.lookDir.x, this.lookDir.y, this.lookDir.z);
     if (this.throwDir.length() > 1e-6) this.throwDir.normalize();
 
-    const speed = getThrowVelocity(power, MAX_THROW_VELOCITY);
+    const speed = getThrowVelocity(result.power, MAX_THROW_VELOCITY);
     this.discBody.velocity.set(
       this.throwDir.x * speed,
       this.throwDir.y * speed,
@@ -328,8 +271,6 @@ export class Game {
   }
 
   private resetDisc() {
-    window.clearTimeout(this.pendingThrowTimer);
-    this.pendingThrowTimer = 0;
     this.didThrow = false;
     this.basketHoldMs = 0;
     this.scoredBasket = false;
@@ -341,10 +282,6 @@ export class Game {
     this.discMesh.visible = true;
     this.pendingOrientation.pitch = 0;
     this.pendingOrientation.roll = 0;
-    this.thumbEl.classList.add("hidden");
-    this.thumbEl.classList.remove("spawn-from-pad");
-    this.throwPad.close();
-    this.throwUiOpen = false;
   }
 
   private holdDiscInHand() {
@@ -379,13 +316,12 @@ export class Game {
 
   private update() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
-    const locked = this.throwUiOpen;
 
     this.controls.update(
       dt,
       this.moveStick.axes,
       this.lookStick.axes,
-      locked,
+      false,
     );
 
     const lim = this.terrain.clampToIsland(
@@ -484,29 +420,45 @@ export class Game {
 
   private onCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
-    if (this.throwUiOpen) return;
-    this.canvasTap = {
+    this.pointerGesture = {
       x: e.clientX,
       y: e.clientY,
       t: performance.now(),
       id: e.pointerId,
     };
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
   };
 
   private onCanvasPointerUp = (e: PointerEvent) => {
-    const tap = this.canvasTap;
-    this.canvasTap = null;
-    if (!tap || e.pointerId !== tap.id) return;
-    if (this.throwUiOpen) return;
-    const dt = performance.now() - tap.t;
-    const dist = Math.hypot(e.clientX - tap.x, e.clientY - tap.y);
-    // Require a short, mostly-stationary tap (not a drag)
-    if (dt > 450 || dist > 14) return;
-    this.onCenterButton();
+    const start = this.pointerGesture;
+    this.pointerGesture = null;
+    if (!start || e.pointerId !== start.id) return;
+
+    const end = { x: e.clientX, y: e.clientY, t: performance.now() };
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const dt = end.t - start.t;
+
+    if (this.didThrow) {
+      // Short tap resets after a throw
+      if (dt <= 450 && dist <= 14) this.resetDisc();
+      return;
+    }
+
+    const result = evaluateScreenThrow(
+      start,
+      end,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    if (result) this.performThrow(result);
   };
 
   private onCanvasPointerCancel = () => {
-    this.canvasTap = null;
+    this.pointerGesture = null;
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -531,7 +483,6 @@ export class Game {
     this.controls.dispose();
     this.moveStick.dispose();
     this.lookStick.dispose();
-    this.throwPad.dispose();
     this.discBag.dispose();
     disposeDiscGeometries();
     this.renderer.dispose();
