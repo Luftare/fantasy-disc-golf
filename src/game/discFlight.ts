@@ -24,7 +24,7 @@ export const AERO = {
   /** Lumped 0.5 * rho * A / m for lift & drag (~physical for a 175g disc) */
   kAero: 0.115,
   /** Global lift multiplier (disc flight numbers unchanged) */
-  liftScale: 0.8,
+  liftScale: 0.5,
   /** Camber lift at zero angle of attack */
   cl0Base: 0.08,
   cl0PerGlide: 0.04,

@@ -58,6 +58,7 @@ export class ThrowPad {
     this.cancelBtn = document.getElementById("throw-cancel")!;
 
     this.cancelBtn.addEventListener("click", this.onCancelClick);
+    this.overlay.addEventListener("pointerdown", this.onOverlayPointerDown);
     this.pad.addEventListener("pointerdown", this.onDown);
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
@@ -259,8 +260,19 @@ export class ThrowPad {
 
   private readonly onCancelClick = () => this.cancel();
 
+  /** Tap the dimmed backdrop (anything outside the pad) to dismiss. */
+  private readonly onOverlayPointerDown = (e: PointerEvent) => {
+    if (!this.isOpen() || this.drawing) return;
+    const target = e.target as Node | null;
+    if (!target) return;
+    if (this.pad.contains(target) || this.cancelBtn.contains(target)) return;
+    e.preventDefault();
+    this.cancel();
+  };
+
   dispose() {
     this.cancelBtn.removeEventListener("click", this.onCancelClick);
+    this.overlay.removeEventListener("pointerdown", this.onOverlayPointerDown);
     this.pad.removeEventListener("pointerdown", this.onDown);
     window.removeEventListener("pointermove", this.onMove);
     window.removeEventListener("pointerup", this.onUp);

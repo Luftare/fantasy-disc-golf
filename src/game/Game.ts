@@ -34,6 +34,7 @@ const DISC_LIST = Object.values(DISCS) as DiscStats[];
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly canvas: HTMLCanvasElement;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly world = new CANNON.World({
@@ -68,6 +69,9 @@ export class Game {
   private currentDisc: DiscStats = DEFAULT_DISC;
   private discIndex = DISC_LIST.indexOf(DEFAULT_DISC);
   private raf = 0;
+  private canvasTap:
+    | { x: number; y: number; t: number; id: number }
+    | null = null;
 
   private readonly throwBtn: HTMLButtonElement;
   private readonly discBag: DiscBag;
@@ -93,6 +97,7 @@ export class Game {
     canvas: HTMLCanvasElement,
     textures: Awaited<ReturnType<typeof loadTerrainTextures>>,
   ) {
+    this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -178,6 +183,9 @@ export class Game {
     });
 
     this.throwBtn.addEventListener("click", () => this.onCenterButton());
+    this.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
+    this.canvas.addEventListener("pointerup", this.onCanvasPointerUp);
+    this.canvas.addEventListener("pointercancel", this.onCanvasPointerCancel);
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
@@ -426,6 +434,33 @@ export class Game {
     this.discBody.velocity.z *= factor;
   }
 
+  private onCanvasPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    if (this.throwUiOpen) return;
+    this.canvasTap = {
+      x: e.clientX,
+      y: e.clientY,
+      t: performance.now(),
+      id: e.pointerId,
+    };
+  };
+
+  private onCanvasPointerUp = (e: PointerEvent) => {
+    const tap = this.canvasTap;
+    this.canvasTap = null;
+    if (!tap || e.pointerId !== tap.id) return;
+    if (this.throwUiOpen) return;
+    const dt = performance.now() - tap.t;
+    const dist = Math.hypot(e.clientX - tap.x, e.clientY - tap.y);
+    // Require a short, mostly-stationary tap (not a drag)
+    if (dt > 450 || dist > 14) return;
+    this.onCenterButton();
+  };
+
+  private onCanvasPointerCancel = () => {
+    this.canvasTap = null;
+  };
+
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.code === "KeyR") this.resetDisc();
   };
@@ -440,6 +475,9 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.canvas.removeEventListener("pointerdown", this.onCanvasPointerDown);
+    this.canvas.removeEventListener("pointerup", this.onCanvasPointerUp);
+    this.canvas.removeEventListener("pointercancel", this.onCanvasPointerCancel);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("resize", this.onResize);
     this.controls.dispose();
