@@ -1,3 +1,6 @@
+import { getThrowVelocity } from "../game/discFlight";
+import { MAX_THROW_VELOCITY } from "../game/constants";
+
 export type ThrowResult = {
   /** Power 0–10, mapped from swipe speed */
   power: number;
@@ -5,12 +8,8 @@ export type ThrowResult = {
   pitch: number;
   /** Hyzer/anhyzer roll (demo frisbeeOrientation.z); + = hyzer */
   roll: number;
-  /** Normalized swipe speed for UI label (m/s equivalent display) */
+  /** Display speed string, e.g. "18.4 m/s" */
   speedLabel: string;
-  /** Path points in pad-local coords for thumbnail */
-  path: { x: number; y: number }[];
-  padWidth: number;
-  padHeight: number;
 };
 
 type ThrowPadOptions = {
@@ -18,23 +17,31 @@ type ThrowPadOptions = {
   onCancel: () => void;
 };
 
+type Pt = { x: number; y: number; t: number };
+
 /**
- * Swipe throw pad:
- * - start near disc at bottom center
- * - swipe upward; min travel 30% of pad height
- * - speed → throw power
- * - lateral offset → hyzer (left) / anhyzer (right)
+ * Drag throw pad:
+ * - circular handle at bottom (must start there)
+ * - dotted line from start → current finger
+ * - live tilt disc + speed above the pad
+ * - release commits if travel ≥ 30% of pad height
  */
 export class ThrowPad {
   private readonly overlay: HTMLElement;
   private readonly pad: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly tiltCanvas: HTMLCanvasElement;
+  private readonly liveSpeed: HTMLElement;
+  private readonly discEl: HTMLElement;
   private readonly cancelBtn: HTMLElement;
 
   private activeId: number | null = null;
-  private path: { x: number; y: number; t: number }[] = [];
+  private start: Pt | null = null;
+  private current: Pt | null = null;
   private drawing = false;
+  private padW = 0;
+  private padH = 0;
 
   constructor(private readonly options: ThrowPadOptions) {
     this.overlay = document.getElementById("throw-overlay")!;
@@ -43,6 +50,11 @@ export class ThrowPad {
       "throw-pad-canvas",
     ) as HTMLCanvasElement;
     this.ctx = this.canvas.getContext("2d")!;
+    this.tiltCanvas = document.getElementById(
+      "throw-tilt-canvas",
+    ) as HTMLCanvasElement;
+    this.liveSpeed = document.getElementById("throw-live-speed")!;
+    this.discEl = document.getElementById("throw-disc")!;
     this.cancelBtn = document.getElementById("throw-cancel")!;
 
     this.cancelBtn.addEventListener("click", this.onCancelClick);
@@ -55,8 +67,14 @@ export class ThrowPad {
   open() {
     this.overlay.classList.remove("hidden");
     this.overlay.setAttribute("aria-hidden", "false");
-    this.clearCanvas();
+    this.start = null;
+    this.current = null;
+    this.drawing = false;
+    this.activeId = null;
+    this.discEl.classList.remove("is-dragging");
     this.resizeCanvas();
+    this.clearCanvas();
+    this.setLive(0, 0, null);
   }
 
   close() {
@@ -64,7 +82,9 @@ export class ThrowPad {
     this.overlay.setAttribute("aria-hidden", "true");
     this.activeId = null;
     this.drawing = false;
-    this.path = [];
+    this.start = null;
+    this.current = null;
+    this.discEl.classList.remove("is-dragging");
     this.clearCanvas();
   }
 
@@ -79,6 +99,8 @@ export class ThrowPad {
 
   private resizeCanvas() {
     const rect = this.pad.getBoundingClientRect();
+    this.padW = rect.width;
+    this.padH = rect.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.floor(rect.width * dpr);
     this.canvas.height = Math.floor(rect.height * dpr);
@@ -86,11 +108,10 @@ export class ThrowPad {
   }
 
   private clearCanvas() {
-    const rect = this.pad.getBoundingClientRect();
-    this.ctx.clearRect(0, 0, rect.width || this.canvas.width, rect.height || this.canvas.height);
+    this.ctx.clearRect(0, 0, this.padW || this.canvas.width, this.padH || this.canvas.height);
   }
 
-  private localPoint(e: PointerEvent) {
+  private localPoint(e: PointerEvent): Pt & { width: number; height: number } {
     const rect = this.pad.getBoundingClientRect();
     return {
       x: e.clientX - rect.left,
@@ -101,28 +122,34 @@ export class ThrowPad {
     };
   }
 
-  private nearDiscStart(x: number, y: number, w: number, h: number) {
-    const discX = w / 2;
-    const discY = h - 28 - 9;
-    return Math.hypot(x - discX, y - discY) < 56;
+  private handleCenter(w: number, h: number) {
+    return { x: w / 2, y: h - 28 - 36 };
+  }
+
+  private nearHandle(x: number, y: number, w: number, h: number) {
+    const c = this.handleCenter(w, h);
+    return Math.hypot(x - c.x, y - c.y) < 48;
   }
 
   private onDown = (e: PointerEvent) => {
     if (this.activeId !== null || !this.isOpen()) return;
     const p = this.localPoint(e);
-    if (!this.nearDiscStart(p.x, p.y, p.width, p.height)) return;
+    if (!this.nearHandle(p.x, p.y, p.width, p.height)) return;
     this.activeId = e.pointerId;
     this.drawing = true;
-    this.path = [{ x: p.x, y: p.y, t: p.t }];
+    const origin = this.handleCenter(p.width, p.height);
+    this.start = { x: origin.x, y: origin.y, t: p.t };
+    this.current = { x: p.x, y: p.y, t: p.t };
+    this.discEl.classList.add("is-dragging");
     this.pad.setPointerCapture?.(e.pointerId);
     this.redraw();
     e.preventDefault();
   };
 
   private onMove = (e: PointerEvent) => {
-    if (e.pointerId !== this.activeId || !this.drawing) return;
+    if (e.pointerId !== this.activeId || !this.drawing || !this.start) return;
     const p = this.localPoint(e);
-    this.path.push({ x: p.x, y: p.y, t: p.t });
+    this.current = { x: p.x, y: p.y, t: p.t };
     this.redraw();
   };
 
@@ -130,79 +157,103 @@ export class ThrowPad {
     if (e.pointerId !== this.activeId || !this.drawing) return;
     this.drawing = false;
     this.activeId = null;
+    this.discEl.classList.remove("is-dragging");
     this.finishStroke();
   };
 
-  private redraw() {
-    const rect = this.pad.getBoundingClientRect();
-    this.clearCanvas();
-    if (this.path.length < 2) return;
+  /** Shared throw math for live preview and commit. */
+  private evaluate(start: Pt, end: Pt, w: number, h: number) {
+    const dy = start.y - end.y;
+    const dx = end.x - start.x;
+    const minTravel = h * 0.3;
+    const dt = Math.max(16, end.t - start.t);
+    const speedPxPerMs = Math.hypot(dx, dy) / dt;
+    const power = Math.min(10, Math.max(0.5, speedPxPerMs * 5.5));
+    const lateral = Math.max(-1, Math.min(1, dx / (w * 0.45)));
+    const roll = -lateral * 0.35;
+    const pitch = Math.min(0.15, Math.max(0, (dy / h) * 0.12));
+    const speedMs = getThrowVelocity(Math.min(10, Math.max(1, power)), MAX_THROW_VELOCITY);
+    return {
+      dy,
+      dx,
+      minTravel,
+      valid: dy >= minTravel,
+      power,
+      roll,
+      pitch,
+      speedMs,
+      speedLabel: `${speedMs.toFixed(1)} m/s`,
+    };
+  }
 
-    this.ctx.lineCap = "round";
-    this.ctx.lineJoin = "round";
-    this.ctx.strokeStyle = "rgba(212, 240, 106, 0.95)";
-    this.ctx.lineWidth = 4;
-    this.ctx.beginPath();
-    this.ctx.moveTo(this.path[0].x, this.path[0].y);
-    for (let i = 1; i < this.path.length; i++) {
-      this.ctx.lineTo(this.path[i].x, this.path[i].y);
+  private setLive(roll: number, speedMs: number, valid: boolean | null) {
+    drawTiltDisc(this.tiltCanvas, roll, valid === false ? 0.45 : 1);
+    if (valid === null) {
+      this.liveSpeed.textContent = "Drag";
+      this.liveSpeed.classList.remove("is-hot", "is-weak");
+      return;
     }
-    this.ctx.stroke();
+    this.liveSpeed.textContent = `${speedMs.toFixed(1)} m/s`;
+    this.liveSpeed.classList.toggle("is-hot", valid);
+    this.liveSpeed.classList.toggle("is-weak", !valid);
+  }
 
-    // Direction guides
-    this.ctx.strokeStyle = "rgba(255,255,255,0.08)";
-    this.ctx.lineWidth = 1;
+  private redraw() {
+    this.clearCanvas();
+    if (!this.start || !this.current) {
+      this.setLive(0, 0, null);
+      return;
+    }
+
+    const ev = this.evaluate(this.start, this.current, this.padW, this.padH);
+    this.setLive(ev.roll, ev.speedMs, ev.valid);
+
+    // Dotted aim line: start → current
+    this.ctx.lineCap = "round";
+    this.ctx.strokeStyle = ev.valid
+      ? "rgba(212, 240, 106, 0.95)"
+      : "rgba(238, 245, 234, 0.45)";
+    this.ctx.lineWidth = 3;
+    this.ctx.setLineDash([5, 9]);
     this.ctx.beginPath();
-    this.ctx.moveTo(rect.width * 0.5, rect.height - 40);
-    this.ctx.lineTo(rect.width * 0.5, 40);
-    this.ctx.moveTo(rect.width * 0.5, rect.height - 40);
-    this.ctx.lineTo(rect.width * 0.18, 50);
-    this.ctx.moveTo(rect.width * 0.5, rect.height - 40);
-    this.ctx.lineTo(rect.width * 0.82, 50);
+    this.ctx.moveTo(this.start.x, this.start.y);
+    this.ctx.lineTo(this.current.x, this.current.y);
     this.ctx.stroke();
+    this.ctx.setLineDash([]);
+
+    // Finger marker
+    this.ctx.fillStyle = ev.valid
+      ? "rgba(212, 240, 106, 0.95)"
+      : "rgba(238, 245, 234, 0.55)";
+    this.ctx.beginPath();
+    this.ctx.arc(this.current.x, this.current.y, 7, 0, Math.PI * 2);
+    this.ctx.fill();
   }
 
   private finishStroke() {
-    const rect = this.pad.getBoundingClientRect();
-    if (this.path.length < 2) {
+    if (!this.start || !this.current) {
       this.clearCanvas();
-      this.path = [];
+      this.setLive(0, 0, null);
+      this.start = null;
+      this.current = null;
       return;
     }
 
-    const start = this.path[0];
-    const end = this.path[this.path.length - 1];
-    const dy = start.y - end.y; // positive = upward
-    const dx = end.x - start.x;
-    const minTravel = rect.height * 0.3;
+    const ev = this.evaluate(this.start, this.current, this.padW, this.padH);
+    this.start = null;
+    this.current = null;
 
-    if (dy < minTravel) {
-      // Reject — flash briefly then clear
-      this.path = [];
+    if (!ev.valid) {
       this.clearCanvas();
+      this.setLive(0, 0, null);
       return;
     }
 
-    const dt = Math.max(16, end.t - start.t);
-    // pixels per ms → map into power 1–10
-    const speedPxPerMs = Math.hypot(dx, dy) / dt;
-    // Tuned for finger swipes: ~0.4–2.5 px/ms typical
-    const power = Math.min(10, Math.max(1, speedPxPerMs * 5.5));
-
-    // Left swipe → hyzer (+roll, matches demo J); right → anhyzer
-    const lateral = Math.max(-1, Math.min(1, dx / (rect.width * 0.45)));
-    const roll = -lateral * 0.35;
-    const pitch = Math.min(0.15, (dy / rect.height) * 0.12);
-
-    const pathCopy = this.path.map(({ x, y }) => ({ x, y }));
     this.options.onThrow({
-      power,
-      pitch,
-      roll,
-      speedLabel: `${(power * 2.2).toFixed(1)} m/s`,
-      path: pathCopy,
-      padWidth: rect.width,
-      padHeight: rect.height,
+      power: Math.min(10, Math.max(1, ev.power)),
+      pitch: ev.pitch,
+      roll: ev.roll,
+      speedLabel: ev.speedLabel,
     });
   }
 
@@ -217,38 +268,54 @@ export class ThrowPad {
   }
 }
 
-export function drawThrowThumbnail(
+/** Tilted disc glyph for live pad + post-throw thumbnail. */
+export function drawTiltDisc(
   canvas: HTMLCanvasElement,
-  path: { x: number; y: number }[],
-  padWidth: number,
-  padHeight: number,
+  roll: number,
+  alpha = 1,
+  clear = true,
 ) {
   const ctx = canvas.getContext("2d")!;
   const w = canvas.width;
   const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "rgba(20, 36, 24, 1)";
-  ctx.fillRect(0, 0, w, h);
+  if (clear) ctx.clearRect(0, 0, w, h);
 
-  if (path.length < 2) return;
+  const cx = w / 2;
+  const cy = h / 2;
+  const rx = w * 0.38;
+  const ry = h * 0.14;
 
-  const sx = w / padWidth;
-  const sy = h / padHeight;
-  ctx.strokeStyle = "#d4f06a";
-  ctx.lineWidth = 2.5;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
+  ctx.save();
+  ctx.translate(cx, cy);
+  // Canvas Y is down; negate so left drag tips the glyph left (matches pad)
+  ctx.rotate(-roll);
+  ctx.globalAlpha = alpha;
+
+  const discColor =
+    getComputedStyle(document.documentElement).getPropertyValue("--disc").trim() ||
+    "#c040ff";
+  ctx.fillStyle = discColor;
   ctx.beginPath();
-  ctx.moveTo(path[0].x * sx, path[0].y * sy);
-  for (let i = 1; i < path.length; i++) {
-    ctx.lineTo(path[i].x * sx, path[i].y * sy);
-  }
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(255,255,255,0.55)";
+  ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Disc start marker
-  const last = path[0];
-  ctx.fillStyle = "#c040ff";
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
   ctx.beginPath();
-  ctx.ellipse(last.x * sx, last.y * sy, 6, 2.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -ry * 0.15, rx * 0.35, ry * 0.35, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  ctx.restore();
+}
+
+/** Thumbnail after throw: tilt only (speed is a separate label). */
+export function drawThrowThumbnail(canvas: HTMLCanvasElement, roll: number) {
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(20, 36, 24, 1)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawTiltDisc(canvas, roll, 1, false);
 }

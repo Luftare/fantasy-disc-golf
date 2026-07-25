@@ -268,13 +268,8 @@ export class Game {
     this.pendingOrientation.roll = result.roll;
     this.setCenterMode("reset");
 
-    drawThrowThumbnail(
-      this.thumbCanvas,
-      result.path,
-      result.padWidth,
-      result.padHeight,
-    );
-    this.speedLabel.textContent = `${getThrowVelocity(result.power, MAX_THROW_VELOCITY).toFixed(1)} m/s`;
+    drawThrowThumbnail(this.thumbCanvas, result.roll);
+    this.speedLabel.textContent = result.speedLabel;
     this.thumbEl.classList.remove("hidden");
     this.thumbEl.classList.add("spawn-from-pad");
     requestAnimationFrame(() => {

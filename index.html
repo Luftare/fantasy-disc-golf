@@ -58,10 +58,17 @@
           <div class="throw-hint throw-hint--hyzer">Hyzer</div>
           <div class="throw-hint throw-hint--straight">Straight</div>
           <div class="throw-hint throw-hint--anhyzer">Anhyzer</div>
+          <div id="throw-live" aria-live="polite">
+            <canvas id="throw-tilt-canvas" width="96" height="96"></canvas>
+            <div id="throw-live-speed">Drag</div>
+          </div>
           <canvas id="throw-pad-canvas"></canvas>
-          <div id="throw-disc"></div>
+          <div id="throw-disc" aria-hidden="true">
+            <span class="throw-disc__ring"></span>
+            <span class="throw-disc__core"></span>
+          </div>
         </div>
-        <p id="throw-help">Swipe up from the disc to throw</p>
+        <p id="throw-help">Drag up from the circle to throw</p>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
