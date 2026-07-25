@@ -12,6 +12,7 @@ import {
   type DiscStats,
 } from "./constants";
 import { DiscFlight, getThrowVelocity } from "./discFlight";
+import { createDiscGeometry, createDiscStamp, disposeDiscGeometries, updateDiscStamp } from "./discMesh";
 import { DiscBag } from "../ui/DiscBag";
 import { Joystick } from "../ui/Joystick";
 import { PlayerControls } from "../ui/PlayerControls";
@@ -39,6 +40,7 @@ export class Game {
   private readonly throwPad: ThrowPad;
 
   private readonly discMesh: THREE.Mesh;
+  private readonly discStamp: THREE.Mesh;
   private readonly discMat: THREE.MeshStandardMaterial;
   private readonly discBody: CANNON.Body;
   private readonly flight: DiscFlight;
@@ -91,14 +93,19 @@ export class Game {
 
     this.discMat = new THREE.MeshStandardMaterial({
       color: DEFAULT_DISC.color,
-      roughness: 0.45,
-      metalness: 0.05,
+      roughness: 0.42,
+      metalness: 0.08,
+      vertexColors: true,
     });
+    // Lathe skin for rendering; collider stays a flat cylinder below.
     this.discMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT, 32),
+      createDiscGeometry(DEFAULT_DISC),
       this.discMat,
     );
     this.discMesh.castShadow = true;
+    this.discMesh.receiveShadow = true;
+    this.discStamp = createDiscStamp(DEFAULT_DISC);
+    this.discMesh.add(this.discStamp);
     this.scene.add(this.discMesh);
 
     this.discBody = new CANNON.Body({
@@ -250,6 +257,8 @@ export class Game {
     this.currentDisc = disc;
     this.flight.setDisc(disc);
     this.discMat.color.set(disc.color);
+    this.discMesh.geometry = createDiscGeometry(disc);
+    updateDiscStamp(this.discStamp, disc);
     this.discBag.setSelected(this.discIndex);
     document.documentElement.style.setProperty("--disc", disc.color);
   }
@@ -427,6 +436,7 @@ export class Game {
     this.lookStick.dispose();
     this.throwPad.dispose();
     this.discBag.dispose();
+    disposeDiscGeometries();
     this.renderer.dispose();
   }
 }
