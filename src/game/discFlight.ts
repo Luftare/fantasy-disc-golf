@@ -3,40 +3,103 @@ import type { Body } from "cannon-es";
 import type { DiscStats } from "./constants";
 import { THROW_SPIN } from "./constants";
 
+function clamp(x: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, x));
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
 /**
- * Flight forces + RHBH turn/fade.
+ * Model tunables. Forces are computed per unit mass (accelerations) and
+ * multiplied by body mass, so behavior is independent of the body's mass.
  *
- * High speed → turn (tilt right / anhyzer), enough overspeed can flip to a roller.
- * Low speed → fade (tilt left / hyzer). Blend yields an S-curve.
+ * Sign conventions (RHBH = clockwise spin viewed from above):
+ * - "bank right" = anhyzer = turn; "bank left" = hyzer = fade
+ * - positive rotation around the velocity axis banks the disc right
+ */
+export const AERO = {
+  /** Lumped 0.5 * rho * A / m for lift & drag (~physical for a 175g disc) */
+  kAero: 0.115,
+  /** Camber lift at zero angle of attack */
+  cl0Base: 0.08,
+  cl0PerGlide: 0.04,
+  /** Lift slope per rad of angle of attack */
+  clAlpha: 2.2,
+  /** Crude stall limit for the linear lift model (rad) */
+  aoaClamp: 0.45,
+  /** Parasitic drag; faster-rated discs are more streamlined */
+  cd0Base: 0.06,
+  cd0PerSpeed: 0.0015,
+  /** Induced drag factor (* aoa^2) */
+  cdInduced: 1.3,
+
+  /** Bank rate per fade rating point at full fade weight (rad/s) */
+  fadeRate: 0.18,
+  /** Fade starts below this fraction of rated speed */
+  fadeOnset: 0.75,
+  /** vRel span over which fade ramps to full (wider = gentler handoff) */
+  fadeRamp: 0.5,
+  /** Bank rate per negative turn rating point at full turn weight (rad/s) */
+  turnRate: 0.4,
+  /** Extra turn per unit of overspeed beyond ~1.15x rated */
+  turnOverspeedBoost: 2.5,
+  /** Climbing (dir.y > 0) strengthens fade; descending weakens it */
+  fadeClimbGain: 2.0,
+  /** Descending strengthens turn; climbing weakens it */
+  turnDiveGain: 2.0,
+  /**
+   * Fade authority vanishes as left bank approaches this angle (rad),
+   * so heavy fades stabilize ~35-45° rather than dumping past 55°.
+   */
+  fadeBankLimit: 0.75,
+  /**
+   * How strongly a right bank resists fade recovery. Scaled by understability
+   * (|turn| / rightBankPersistRef): flippy discs keep turning right instead
+   * of snapping back into a fade.
+   */
+  rightBankPersist: 0.9,
+  /** |turn| at which right-bank fade suppression is full */
+  rightBankPersistRef: 2.0,
+  /** Reference speed (m/s) for a disc: sRefBase + speed rating */
+  sRefBase: 9,
+};
+
+const REST_SPEED = 0.4;
+const MAX_FLIGHT_TIME = 15;
+
+/**
+ * Disc flight model.
  *
- * Roll is applied around the flight direction (not local Z) so spin does not
- * smear the hyzer/anhyzer axis.
+ * Aerodynamics: lift perpendicular to velocity (in the plane of the disc
+ * normal) with a linear angle-of-attack law, plus parasitic + induced drag.
+ *
+ * Bank dynamics: instead of simulating gyroscopic precession, the disc is
+ * banked directly around its velocity axis:
+ * - TURN (high speed, stronger when descending) banks it right; enough
+ *   overspeed rolls it past vertical → roller.
+ * - FADE (low speed, stronger when climbing) banks it left. A fading disc
+ *   starts descending, which suppresses further fade, so the bank
+ *   self-stabilizes around ~45-55° for a heavy-fade disc.
+ * The curve of the flight path then emerges from the tilted lift vector.
  */
 export class DiscFlight {
-  private readonly liftForce = new Vec3();
-  private readonly airFrictionForce = new Vec3();
-  private readonly discUpNormal = new Vec3();
+  private readonly dir = new Vec3();
+  private readonly normal = new Vec3();
+  private readonly liftDir = new Vec3();
+  private readonly force = new Vec3();
   private readonly center = new Vec3();
-  private readonly flightAxis = new Vec3();
+  private readonly rightAxis = new Vec3();
   private readonly rollDelta = new Quaternion();
 
-  /** rad/s per fade rating point at full fade weight */
-  private readonly fadeRate = 0.42;
-  /** rad/s per turn rating point at full turn weight (turn is typically negative) */
-  private readonly turnRate = 0.62;
-
-  dampFactor = 1;
   didThrow = false;
   isLanded = false;
-  /** Signed spin rate around disc normal (rad/s). */
+  /** +1 = RHBH (clockwise from above), -1 = LHBH */
+  private spinSign = 1;
   private spinRate = 0;
-  private landingTimerId = 0;
-  private readonly maxFlightTime = 7000;
+  private airTime = 0;
 
   constructor(private disc: DiscStats) {}
 
@@ -44,120 +107,157 @@ export class DiscFlight {
     this.disc = disc;
   }
 
-  onThrow(body: Body, spinRate = THROW_SPIN) {
+  onThrow(body: Body, spinRate = THROW_SPIN, spinSign = 1) {
     this.didThrow = true;
     this.isLanded = false;
     this.spinRate = spinRate;
+    this.spinSign = spinSign;
+    this.airTime = 0;
     body.angularFactor.set(1, 1, 1);
     this.lockSpin(body);
-    window.clearTimeout(this.landingTimerId);
-    this.landingTimerId = window.setTimeout(() => {
-      this.isLanded = true;
-    }, this.maxFlightTime);
   }
 
   onReset() {
     this.didThrow = false;
     this.isLanded = false;
     this.spinRate = 0;
-    this.dampFactor = 1;
-    window.clearTimeout(this.landingTimerId);
+    this.airTime = 0;
   }
 
   /**
-   * Force angular velocity onto the current disc face normal (local +Y).
-   * Call after aero/turn updates and again after physics so collisions
-   * cannot leave tumble on the body.
+   * Force angular velocity onto the disc face normal (visual spin).
+   * Called after aero updates and again after physics so collisions cannot
+   * leave tumble on the body.
    */
   lockSpin(body: Body) {
-    if (!this.didThrow || this.spinRate === 0) return;
+    if (!this.didThrow || this.isLanded || this.spinRate === 0) return;
 
-    this.discUpNormal.set(0, 1, 0);
-    body.quaternion.vmult(this.discUpNormal, this.discUpNormal);
+    this.normal.set(0, 1, 0);
+    body.quaternion.vmult(this.normal, this.normal);
 
-    body.angularVelocity.copy(this.discUpNormal);
-    body.angularVelocity.scale(this.spinRate, body.angularVelocity);
+    // Clockwise viewed from above = negative rotation around the up-ish normal
+    body.angularVelocity.copy(this.normal);
+    body.angularVelocity.scale(
+      -this.spinSign * this.spinRate,
+      body.angularVelocity,
+    );
   }
 
   tick(body: Body, dt: number) {
-    this.discUpNormal.set(0, 1, 0);
-    body.quaternion.vmult(this.discUpNormal, this.discUpNormal);
+    if (!this.didThrow || this.isLanded) return;
 
-    const velocityMagnitude = body.velocity.length();
-    const discSpeedFrictionFactor =
-      (9 + (1 - this.disc.speed / 9) * 2.0) * 0.1;
-    const airFrictionMagnitude =
-      -0.05 * discSpeedFrictionFactor * velocityMagnitude ** 2;
+    this.airTime += dt;
+    const v = body.velocity;
+    const s = v.length();
 
-    this.airFrictionForce.copy(body.velocity);
-    if (velocityMagnitude > 1e-6) {
-      this.airFrictionForce.normalize();
+    if (this.airTime > MAX_FLIGHT_TIME || s < REST_SPEED) {
+      this.isLanded = true;
+      return;
     }
-    this.airFrictionForce.scale(airFrictionMagnitude, this.airFrictionForce);
+    if (s < 1) return;
 
-    const liftDot = this.discUpNormal.dot(body.velocity);
-    const liftMagnitude = -5 * this.disc.glide * liftDot;
+    this.dir.copy(v);
+    this.dir.scale(1 / s, this.dir);
 
-    this.liftForce.copy(this.discUpNormal);
-    this.liftForce.scale(liftMagnitude, this.liftForce);
+    this.normal.set(0, 1, 0);
+    body.quaternion.vmult(this.normal, this.normal);
 
-    if (this.didThrow && !this.isLanded) {
-      const restLimit = 0.4;
-      if (velocityMagnitude < restLimit) {
-        this.isLanded = true;
-      }
+    // Angle of attack: positive when air hits the underside (nose up)
+    const dotND = clamp(this.dir.dot(this.normal), -1, 1);
+    const aoa = -Math.asin(dotND);
+    const aoaEff = clamp(aoa, -AERO.aoaClamp, AERO.aoaClamp);
+
+    const q = AERO.kAero * s * s;
+    const cl =
+      AERO.cl0Base + AERO.cl0PerGlide * this.disc.glide + AERO.clAlpha * aoaEff;
+    const cd =
+      Math.max(0.015, AERO.cd0Base - AERO.cd0PerSpeed * this.disc.speed) +
+      AERO.cdInduced * aoaEff * aoaEff;
+
+    // Lift acts perpendicular to velocity, in the plane containing the normal
+    this.liftDir.copy(this.normal);
+    this.liftDir.addScaledVector(-dotND, this.dir, this.liftDir);
+    const liftDirLen = this.liftDir.length();
+
+    this.force.set(0, 0, 0);
+    if (liftDirLen > 1e-6) {
+      this.liftDir.scale(1 / liftDirLen, this.liftDir);
+      this.force.addScaledVector(q * cl * body.mass, this.liftDir, this.force);
     }
+    this.force.addScaledVector(-q * cd * body.mass, this.dir, this.force);
+    body.applyForce(this.force, this.center);
 
-    if (velocityMagnitude > 1) {
-      this.applyTurnFade(body, velocityMagnitude, dt);
-      body.applyForce(this.liftForce, this.center);
-      body.applyForce(this.airFrictionForce, this.center);
-    }
-
+    this.applyBankDynamics(body, s, dt);
     this.lockSpin(body);
-
-    body.velocity.x *= this.dampFactor;
-    body.velocity.z *= this.dampFactor;
-    this.dampFactor = 1;
   }
 
-  /**
-   * RHBH: positive roll around flight axis = fade left (hyzer);
-   * negative = turn right (anhyzer). Hard overs speed can roll past vertical.
-   */
-  private applyTurnFade(body: Body, velocityMagnitude: number, dt: number) {
-    const rated = Math.max(this.disc.speed, 1);
-    const vRel = velocityMagnitude / rated;
+  private applyBankDynamics(body: Body, s: number, dt: number) {
+    const sRef = AERO.sRefBase + this.disc.speed;
+    const vRel = s / sRef;
+    const climb = this.dir.y; // sin of flight path angle
 
-    // Turn ramps in as you approach / exceed rated speed; very high → roller
-    const turnWeight = smoothstep(0.5, 1.45, vRel);
-    // Fade ramps in as the disc slows
-    const fadeWeight = 1 - smoothstep(0.2, 0.9, vRel);
-
-    // Extra punch when throwing well above the disc's speed (hyzer-flip / roller)
+    // Wide overlapping weights: turn bleeds off slowly, fade eases in
+    const fadeFromSpeed =
+      1 - smoothstep(AERO.fadeOnset - AERO.fadeRamp, AERO.fadeOnset, vRel);
     const overspeed = Math.max(0, vRel - 1.15);
-    const turnBoost = 1 + overspeed * 1.8;
+    const turnWeight =
+      smoothstep(0.45, 1.05, vRel) *
+      (1 + AERO.turnOverspeedBoost * overspeed);
 
-    const rollRate =
-      fadeWeight * this.disc.fade * this.fadeRate +
-      turnWeight * this.disc.turn * this.turnRate * turnBoost;
+    const fadeClimbFactor = clamp(1 + AERO.fadeClimbGain * climb, 0, 2.5);
+    const turnDiveFactor = clamp(1 - AERO.turnDiveGain * climb, 0, 2.5);
 
-    if (Math.abs(rollRate) < 1e-5) return;
+    const bankRight = this.signedBankRight(body);
+    const leftBank = Math.max(0, -bankRight);
+    const rightBank = Math.max(0, bankRight);
+    const fadeHeadroom = clamp(1 - leftBank / AERO.fadeBankLimit, 0, 1);
 
-    this.flightAxis.copy(body.velocity);
-    this.flightAxis.scale(1 / velocityMagnitude, this.flightAxis);
+    // Understable discs that have already banked right resist fade recovery.
+    // Mildly stable discs (low |turn|) still get a gentle S-finish.
+    const understability = clamp(
+      Math.max(0, -this.disc.turn) / AERO.rightBankPersistRef,
+      0,
+      1,
+    );
+    const rightDepth = clamp((rightBank - 0.12) / 0.5, 0, 1);
+    const rightPersist =
+      1 -
+      AERO.rightBankPersist * understability * understability * rightDepth;
 
-    this.rollDelta.setFromAxisAngle(this.flightAxis, rollRate * dt);
+    const effectiveFade = this.disc.fade + Math.max(0, this.disc.turn);
+    const effectiveTurn = Math.max(0, -this.disc.turn);
+
+    const bankRateRight =
+      AERO.turnRate * effectiveTurn * turnWeight * turnDiveFactor -
+      AERO.fadeRate *
+        effectiveFade *
+        fadeFromSpeed *
+        fadeClimbFactor *
+        fadeHeadroom *
+        rightPersist;
+
+    if (Math.abs(bankRateRight) < 1e-6) return;
+
+    this.rollDelta.setFromAxisAngle(
+      this.dir,
+      this.spinSign * bankRateRight * dt,
+    );
     this.rollDelta.mult(body.quaternion, body.quaternion);
     body.quaternion.normalize();
+  }
 
-    // Refresh up normal after bank change (lift uses it this same tick)
-    this.discUpNormal.set(0, 1, 0);
-    body.quaternion.vmult(this.discUpNormal, this.discUpNormal);
-    const liftDot = this.discUpNormal.dot(body.velocity);
-    const liftMagnitude = -5 * this.disc.glide * liftDot;
-    this.liftForce.copy(this.discUpNormal);
-    this.liftForce.scale(liftMagnitude, this.liftForce);
+  /** Bank around the horizontal travel direction, rad; positive = right. */
+  private signedBankRight(body: Body): number {
+    this.normal.set(0, 1, 0);
+    body.quaternion.vmult(this.normal, this.normal);
+
+    // right = cross(horizontal dir, up)
+    this.rightAxis.set(-this.dir.z, 0, this.dir.x);
+    const len = this.rightAxis.length();
+    if (len < 1e-6) return 0;
+    this.rightAxis.scale(1 / len, this.rightAxis);
+
+    return Math.atan2(this.normal.dot(this.rightAxis), this.normal.y);
   }
 }
 

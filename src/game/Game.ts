@@ -2,12 +2,14 @@ import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import {
   DEFAULT_DISC,
+  DISCS,
   DISC_HEIGHT,
   DISC_RADIUS,
   HOLD_DISTANCE,
   HOLD_Y_OFFSET,
   MAX_THROW_VELOCITY,
   THROW_SPIN,
+  type DiscStats,
 } from "./constants";
 import { DiscFlight, getThrowVelocity } from "./discFlight";
 import { Joystick } from "../ui/Joystick";
@@ -17,6 +19,8 @@ import {
   drawThrowThumbnail,
   type ThrowResult,
 } from "../ui/ThrowPad";
+
+const DISC_LIST = Object.values(DISCS) as DiscStats[];
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -34,24 +38,25 @@ export class Game {
   private readonly throwPad: ThrowPad;
 
   private readonly discMesh: THREE.Mesh;
+  private readonly discMat: THREE.MeshStandardMaterial;
   private readonly discBody: CANNON.Body;
   private readonly flight: DiscFlight;
   private readonly tempQuat = new CANNON.Quaternion();
   private readonly pitchQuat = new CANNON.Quaternion();
   private readonly rollQuat = new CANNON.Quaternion();
   private readonly throwDir = new CANNON.Vec3();
-  private readonly localSpin = new CANNON.Vec3();
-  private readonly worldSpin = new CANNON.Vec3();
   private readonly lookDir = new THREE.Vector3();
 
   private didThrow = false;
   private throwUiOpen = false;
   private pendingThrowTimer = 0;
   private pendingOrientation = { pitch: 0, roll: 0 };
+  private currentDisc: DiscStats = DEFAULT_DISC;
+  private discIndex = DISC_LIST.indexOf(DEFAULT_DISC);
   private raf = 0;
 
   private readonly throwBtn: HTMLButtonElement;
-  private readonly resetBtn: HTMLButtonElement;
+  private readonly discBtn: HTMLButtonElement;
   private readonly thumbEl: HTMLElement;
   private readonly thumbCanvas: HTMLCanvasElement;
   private readonly speedLabel: HTMLElement;
@@ -83,25 +88,24 @@ export class Game {
     this.buildLights();
     this.buildGroundAndObstacles();
 
-    const discMat = new THREE.MeshStandardMaterial({
+    this.discMat = new THREE.MeshStandardMaterial({
       color: DEFAULT_DISC.color,
       roughness: 0.45,
       metalness: 0.05,
     });
     this.discMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT, 32),
-      discMat,
+      this.discMat,
     );
     this.discMesh.castShadow = true;
     this.scene.add(this.discMesh);
 
     this.discBody = new CANNON.Body({
-      mass: 5, // aframe-physics-system default; flight forces are tuned for this
+      mass: 5,
       shape: new CANNON.Cylinder(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT, 16),
       linearDamping: 0.01,
       angularDamping: 0.05,
     });
-    // Cannon cylinder is Y-aligned like Three cylinder — good.
     this.world.addBody(this.discBody);
 
     this.flight = new DiscFlight(DEFAULT_DISC);
@@ -115,7 +119,7 @@ export class Game {
     );
 
     this.throwBtn = document.getElementById("throw-btn") as HTMLButtonElement;
-    this.resetBtn = document.getElementById("reset-btn") as HTMLButtonElement;
+    this.discBtn = document.getElementById("disc-btn") as HTMLButtonElement;
     this.thumbEl = document.getElementById("throw-thumbnail")!;
     this.thumbCanvas = document.getElementById(
       "throw-thumb-canvas",
@@ -129,10 +133,12 @@ export class Game {
       },
     });
 
-    this.throwBtn.addEventListener("click", () => this.openThrowUi());
-    this.resetBtn.addEventListener("click", () => this.resetDisc());
+    this.throwBtn.addEventListener("click", () => this.onCenterButton());
+    this.discBtn.addEventListener("click", () => this.cycleDisc());
 
+    window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
+    this.applyDiscSelection(this.currentDisc);
     this.resetDisc();
   }
 
@@ -208,8 +214,42 @@ export class Game {
     }
   }
 
+  private onCenterButton() {
+    if (this.didThrow || this.pendingThrowTimer) {
+      this.resetDisc();
+      return;
+    }
+    this.openThrowUi();
+  }
+
+  private setCenterMode(mode: "throw" | "reset") {
+    if (mode === "reset") {
+      this.throwBtn.textContent = "Reset";
+      this.throwBtn.setAttribute("aria-label", "Reset disc");
+      this.throwBtn.classList.add("is-reset");
+    } else {
+      this.throwBtn.textContent = "Throw";
+      this.throwBtn.setAttribute("aria-label", "Open throw");
+      this.throwBtn.classList.remove("is-reset");
+    }
+  }
+
+  private cycleDisc() {
+    if (this.didThrow || this.pendingThrowTimer || this.throwUiOpen) return;
+    this.discIndex = (this.discIndex + 1) % DISC_LIST.length;
+    this.applyDiscSelection(DISC_LIST[this.discIndex]);
+  }
+
+  private applyDiscSelection(disc: DiscStats) {
+    this.currentDisc = disc;
+    this.flight.setDisc(disc);
+    this.discMat.color.set(disc.color);
+    this.discBtn.textContent = disc.label;
+    document.documentElement.style.setProperty("--disc", disc.color);
+  }
+
   private openThrowUi() {
-    if (this.didThrow) return;
+    if (this.didThrow || this.pendingThrowTimer) return;
     this.throwUiOpen = true;
     this.throwPad.open();
   }
@@ -219,7 +259,7 @@ export class Game {
     this.throwUiOpen = false;
     this.pendingOrientation.pitch = result.pitch;
     this.pendingOrientation.roll = result.roll;
-    this.throwBtn.disabled = true;
+    this.setCenterMode("reset");
 
     drawThrowThumbnail(
       this.thumbCanvas,
@@ -246,9 +286,8 @@ export class Game {
   private performThrow(power: number) {
     if (this.didThrow) return;
     this.didThrow = true;
-    this.throwBtn.disabled = true;
+    this.setCenterMode("reset");
 
-    // Throw along camera look direction
     this.camera.getWorldDirection(this.lookDir);
     this.throwDir.set(this.lookDir.x, this.lookDir.y, this.lookDir.z);
     if (this.throwDir.length() > 1e-6) this.throwDir.normalize();
@@ -261,16 +300,9 @@ export class Game {
     );
 
     this.applyDiscOrientation();
-
-    // Initial spin; DiscFlight.lockSpin keeps it on the face normal every tick
-    this.localSpin.set(0, THROW_SPIN, 0);
-    this.discBody.quaternion.vmult(this.localSpin, this.worldSpin);
-    this.discBody.angularVelocity.copy(this.worldSpin);
-
     this.flight.onThrow(this.discBody, THROW_SPIN);
   }
 
-  /** Disc plane follows camera, plus nose pitch / hyzer roll from the swipe. */
   private applyDiscOrientation() {
     this.discBody.quaternion.copy(
       this.cannonFromThree(this.camera.quaternion),
@@ -297,7 +329,7 @@ export class Game {
     window.clearTimeout(this.pendingThrowTimer);
     this.pendingThrowTimer = 0;
     this.didThrow = false;
-    this.throwBtn.disabled = false;
+    this.setCenterMode("throw");
     this.flight.onReset();
     this.discBody.velocity.setZero();
     this.discBody.angularVelocity.setZero();
@@ -313,7 +345,6 @@ export class Game {
 
   private holdDiscInHand() {
     const cam = this.camera;
-    // Match demo hold placement
     const x = -Math.sin(cam.rotation.y) * HOLD_DISTANCE;
     const y = Math.sin(cam.rotation.x) * HOLD_DISTANCE;
     const z = -Math.cos(cam.rotation.y) * HOLD_DISTANCE;
@@ -360,7 +391,6 @@ export class Game {
     this.world.step(1 / 60, dt, 3);
 
     if (this.didThrow) {
-      // Collisions can add tumble mid-step — re-lock spin to the face normal
       this.flight.lockSpin(this.discBody);
     } else {
       this.holdDiscInHand();
@@ -369,6 +399,10 @@ export class Game {
     this.syncDiscMesh();
     this.renderer.render(this.scene, this.camera);
   }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.code === "KeyR") this.resetDisc();
+  };
 
   private onResize = () => {
     const w = window.innerWidth;
@@ -380,6 +414,7 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("resize", this.onResize);
     this.controls.dispose();
     this.moveStick.dispose();
