@@ -165,7 +165,7 @@ export class ThrowPad {
   private evaluate(start: Pt, end: Pt, w: number, h: number) {
     const dy = start.y - end.y;
     const dx = end.x - start.x;
-    const minTravel = h * 0.3;
+    const minTravel = h * 0.03;
     const dt = Math.max(16, end.t - start.t);
     const speedPxPerMs = Math.hypot(dx, dy) / dt;
     const power = Math.min(10, Math.max(0.5, speedPxPerMs * 5.5));

@@ -23,6 +23,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 export const AERO = {
   /** Lumped 0.5 * rho * A / m for lift & drag (~physical for a 175g disc) */
   kAero: 0.115,
+  /** Global lift multiplier (disc flight numbers unchanged) */
+  liftScale: 0.8,
   /** Camber lift at zero angle of attack */
   cl0Base: 0.08,
   cl0PerGlide: 0.04,
@@ -169,7 +171,10 @@ export class DiscFlight {
 
     const q = AERO.kAero * s * s;
     const cl =
-      AERO.cl0Base + AERO.cl0PerGlide * this.disc.glide + AERO.clAlpha * aoaEff;
+      (AERO.cl0Base +
+        AERO.cl0PerGlide * this.disc.glide +
+        AERO.clAlpha * aoaEff) *
+      AERO.liftScale;
     const cd =
       Math.max(0.015, AERO.cd0Base - AERO.cd0PerSpeed * this.disc.speed) +
       AERO.cdInduced * aoaEff * aoaEff;

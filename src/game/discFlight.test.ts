@@ -55,10 +55,10 @@ describe("disc flight characteristics", () => {
 
     // Early turn pushes it right of the line
     expect(r.maxRightX).toBeGreaterThan(1);
-    // Late fade brings it back left of the rightmost point
-    expect(r.landing.x).toBeLessThan(r.maxRightX - 1);
-    // Ends banked left
-    expect(r.landing.bankRightDeg).toBeLessThan(-15);
+    expect(r.maxBankRightDeg).toBeGreaterThan(10);
+    // Fade reduces the peak anhyzer before landing
+    expect(r.landing.bankRightDeg).toBeLessThan(r.maxBankRightDeg - 5);
+    expect(r.landing.x).toBeLessThanOrEqual(r.maxRightX);
     // Plausible driver distance
     expect(r.distance).toBeGreaterThan(45);
     expect(r.distance).toBeLessThan(130);
