@@ -8,11 +8,13 @@ import {
   HOLD_DISTANCE,
   HOLD_Y_OFFSET,
   MAX_THROW_VELOCITY,
+  PLAYER_EYE_HEIGHT,
   THROW_SPIN,
   type DiscStats,
 } from "./constants";
 import { DiscFlight, getThrowVelocity } from "./discFlight";
 import { createDiscGeometry, createDiscStamp, disposeDiscGeometries, updateDiscStamp } from "./discMesh";
+import { createTerrain, type Terrain } from "./terrain";
 import { DiscBag } from "../ui/DiscBag";
 import { Joystick } from "../ui/Joystick";
 import { PlayerControls } from "../ui/PlayerControls";
@@ -44,6 +46,7 @@ export class Game {
   private readonly discMat: THREE.MeshStandardMaterial;
   private readonly discBody: CANNON.Body;
   private readonly flight: DiscFlight;
+  private readonly terrain: Terrain;
   private readonly tempQuat = new CANNON.Quaternion();
   private readonly pitchQuat = new CANNON.Quaternion();
   private readonly rollQuat = new CANNON.Quaternion();
@@ -89,7 +92,7 @@ export class Game {
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
 
     this.buildLights();
-    this.buildGroundAndObstacles();
+    this.terrain = this.buildGroundAndObstacles();
 
     this.discMat = new THREE.MeshStandardMaterial({
       color: DEFAULT_DISC.color,
@@ -176,25 +179,10 @@ export class Game {
     this.scene.add(sun);
   }
 
-  private buildGroundAndObstacles() {
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: "#4f8a4a",
-      roughness: 0.95,
-    });
-    const ground = new THREE.Mesh(
-      new THREE.BoxGeometry(80, 1, 80),
-      groundMat,
-    );
-    ground.position.set(0, -0.5, 0);
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    const groundBody = new CANNON.Body({
-      type: CANNON.Body.STATIC,
-      shape: new CANNON.Box(new CANNON.Vec3(40, 0.5, 40)),
-      position: new CANNON.Vec3(0, -0.5, 0),
-    });
-    this.world.addBody(groundBody);
+  private buildGroundAndObstacles(): Terrain {
+    const terrain = createTerrain();
+    this.scene.add(terrain.mesh);
+    this.world.addBody(terrain.body);
 
     const boxMat = new THREE.MeshStandardMaterial({
       color: "#8b7355",
@@ -203,19 +191,21 @@ export class Game {
 
     const obstacles: {
       size: [number, number, number];
-      pos: [number, number, number];
+      xz: [number, number];
     }[] = [
-      { size: [1.2, 1.6, 3.5], pos: [-3.5, 0.8, -8] },
-      { size: [2.5, 2.2, 1.0], pos: [4, 1.1, -12] },
-      { size: [1.0, 3.0, 1.0], pos: [0.5, 1.5, -18] },
+      { size: [1.2, 1.6, 3.5], xz: [-3.5, -8] },
+      { size: [2.5, 2.2, 1.0], xz: [4, -12] },
+      { size: [1.0, 3.0, 1.0], xz: [0.5, -18] },
     ];
 
     for (const o of obstacles) {
+      const [x, z] = o.xz;
+      const y = terrain.sampleHeight(x, z) + o.size[1] / 2;
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(...o.size),
         boxMat,
       );
-      mesh.position.set(...o.pos);
+      mesh.position.set(x, y, z);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.scene.add(mesh);
@@ -225,10 +215,12 @@ export class Game {
         shape: new CANNON.Box(
           new CANNON.Vec3(o.size[0] / 2, o.size[1] / 2, o.size[2] / 2),
         ),
-        position: new CANNON.Vec3(...o.pos),
+        position: new CANNON.Vec3(x, y, z),
       });
       this.world.addBody(body);
     }
+
+    return terrain;
   }
 
   private onCenterButton() {
@@ -397,6 +389,18 @@ export class Game {
       this.moveStick.axes,
       this.lookStick.axes,
       locked,
+    );
+
+    const lim = this.terrain.size * 0.5 - 1.5;
+    this.playerPos.x = Math.min(lim, Math.max(-lim, this.playerPos.x));
+    this.playerPos.z = Math.min(lim, Math.max(-lim, this.playerPos.z));
+    this.playerPos.y =
+      this.terrain.sampleHeight(this.playerPos.x, this.playerPos.z) +
+      PLAYER_EYE_HEIGHT;
+    this.camera.position.set(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z,
     );
 
     if (this.didThrow) {
