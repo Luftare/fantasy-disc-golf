@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Friba</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="hud">
+        <button id="reset-btn" type="button" aria-label="Reset disc">
+          Reset
+        </button>
+
+        <div id="throw-thumbnail" class="hidden" aria-hidden="true">
+          <canvas id="throw-thumb-canvas" width="96" height="96"></canvas>
+          <span id="throw-speed-label"></span>
+        </div>
+
+        <div id="joystick-left" class="joystick" data-stick="move">
+          <div class="joystick__base">
+            <div class="joystick__knob"></div>
+          </div>
+        </div>
+
+        <button id="throw-btn" type="button" aria-label="Open throw">
+          Throw
+        </button>
+
+        <div id="joystick-right" class="joystick" data-stick="look">
+          <div class="joystick__base">
+            <div class="joystick__knob"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="throw-overlay" class="hidden" aria-hidden="true">
+        <button id="throw-cancel" type="button" aria-label="Cancel throw">
+          ✕
+        </button>
+        <div id="throw-pad">
+          <div class="throw-hint throw-hint--hyzer">Hyzer</div>
+          <div class="throw-hint throw-hint--straight">Straight</div>
+          <div class="throw-hint throw-hint--anhyzer">Anhyzer</div>
+          <canvas id="throw-pad-canvas"></canvas>
+          <div id="throw-disc"></div>
+        </div>
+        <p id="throw-help">Swipe up from the disc to throw</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

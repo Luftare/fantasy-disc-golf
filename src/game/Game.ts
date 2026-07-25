@@ -1,0 +1,390 @@
+import * as THREE from "three";
+import * as CANNON from "cannon-es";
+import {
+  DEFAULT_DISC,
+  DISC_HEIGHT,
+  DISC_RADIUS,
+  HOLD_DISTANCE,
+  HOLD_Y_OFFSET,
+  MAX_THROW_VELOCITY,
+  THROW_SPIN,
+} from "./constants";
+import { DiscFlight, getThrowVelocity } from "./discFlight";
+import { Joystick } from "../ui/Joystick";
+import { PlayerControls } from "../ui/PlayerControls";
+import {
+  ThrowPad,
+  drawThrowThumbnail,
+  type ThrowResult,
+} from "../ui/ThrowPad";
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly world = new CANNON.World({
+    gravity: new CANNON.Vec3(0, -9.82, 0),
+  });
+
+  private readonly clock = new THREE.Clock();
+  private readonly playerPos = new THREE.Vector3();
+  private readonly controls: PlayerControls;
+  private readonly moveStick: Joystick;
+  private readonly lookStick: Joystick;
+  private readonly throwPad: ThrowPad;
+
+  private readonly discMesh: THREE.Mesh;
+  private readonly discBody: CANNON.Body;
+  private readonly flight: DiscFlight;
+  private readonly tempQuat = new CANNON.Quaternion();
+  private readonly pitchQuat = new CANNON.Quaternion();
+  private readonly rollQuat = new CANNON.Quaternion();
+  private readonly throwDir = new CANNON.Vec3();
+  private readonly localSpin = new CANNON.Vec3();
+  private readonly worldSpin = new CANNON.Vec3();
+  private readonly lookDir = new THREE.Vector3();
+
+  private didThrow = false;
+  private throwUiOpen = false;
+  private pendingThrowTimer = 0;
+  private pendingOrientation = { pitch: 0, roll: 0 };
+  private raf = 0;
+
+  private readonly throwBtn: HTMLButtonElement;
+  private readonly resetBtn: HTMLButtonElement;
+  private readonly thumbEl: HTMLElement;
+  private readonly thumbCanvas: HTMLCanvasElement;
+  private readonly speedLabel: HTMLElement;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.camera = new THREE.PerspectiveCamera(
+      60,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      200,
+    );
+
+    this.scene.background = new THREE.Color("#c5d6c8");
+    this.scene.fog = new THREE.Fog("#c5d6c8", 40, 110);
+
+    this.world.defaultContactMaterial.friction = 0.005;
+    this.world.defaultContactMaterial.restitution = 0.1;
+    this.world.broadphase = new CANNON.SAPBroadphase(this.world);
+
+    this.buildLights();
+    this.buildGroundAndObstacles();
+
+    const discMat = new THREE.MeshStandardMaterial({
+      color: DEFAULT_DISC.color,
+      roughness: 0.45,
+      metalness: 0.05,
+    });
+    this.discMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT, 32),
+      discMat,
+    );
+    this.discMesh.castShadow = true;
+    this.scene.add(this.discMesh);
+
+    this.discBody = new CANNON.Body({
+      mass: 5, // aframe-physics-system default; flight forces are tuned for this
+      shape: new CANNON.Cylinder(DISC_RADIUS, DISC_RADIUS, DISC_HEIGHT, 16),
+      linearDamping: 0.01,
+      angularDamping: 0.05,
+    });
+    // Cannon cylinder is Y-aligned like Three cylinder — good.
+    this.world.addBody(this.discBody);
+
+    this.flight = new DiscFlight(DEFAULT_DISC);
+
+    this.controls = new PlayerControls(this.camera, this.playerPos);
+    this.moveStick = new Joystick(
+      document.getElementById("joystick-left")!,
+    );
+    this.lookStick = new Joystick(
+      document.getElementById("joystick-right")!,
+    );
+
+    this.throwBtn = document.getElementById("throw-btn") as HTMLButtonElement;
+    this.resetBtn = document.getElementById("reset-btn") as HTMLButtonElement;
+    this.thumbEl = document.getElementById("throw-thumbnail")!;
+    this.thumbCanvas = document.getElementById(
+      "throw-thumb-canvas",
+    ) as HTMLCanvasElement;
+    this.speedLabel = document.getElementById("throw-speed-label")!;
+
+    this.throwPad = new ThrowPad({
+      onThrow: (r) => this.commitThrow(r),
+      onCancel: () => {
+        this.throwUiOpen = false;
+      },
+    });
+
+    this.throwBtn.addEventListener("click", () => this.openThrowUi());
+    this.resetBtn.addEventListener("click", () => this.resetDisc());
+
+    window.addEventListener("resize", this.onResize);
+    this.resetDisc();
+  }
+
+  start() {
+    this.clock.start();
+    const loop = () => {
+      this.raf = requestAnimationFrame(loop);
+      this.update();
+    };
+    loop();
+  }
+
+  private buildLights() {
+    const ambient = new THREE.AmbientLight(0xaabbcc, 0.7);
+    this.scene.add(ambient);
+    const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+    sun.position.set(-10, 40, 20);
+    this.scene.add(sun);
+  }
+
+  private buildGroundAndObstacles() {
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: "#4f8a4a",
+      roughness: 0.95,
+    });
+    const ground = new THREE.Mesh(
+      new THREE.BoxGeometry(80, 1, 80),
+      groundMat,
+    );
+    ground.position.set(0, -0.5, 0);
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    const groundBody = new CANNON.Body({
+      type: CANNON.Body.STATIC,
+      shape: new CANNON.Box(new CANNON.Vec3(40, 0.5, 40)),
+      position: new CANNON.Vec3(0, -0.5, 0),
+    });
+    this.world.addBody(groundBody);
+
+    const boxMat = new THREE.MeshStandardMaterial({
+      color: "#8b7355",
+      roughness: 0.85,
+    });
+
+    const obstacles: {
+      size: [number, number, number];
+      pos: [number, number, number];
+    }[] = [
+      { size: [1.2, 1.6, 3.5], pos: [-3.5, 0.8, -8] },
+      { size: [2.5, 2.2, 1.0], pos: [4, 1.1, -12] },
+      { size: [1.0, 3.0, 1.0], pos: [0.5, 1.5, -18] },
+    ];
+
+    for (const o of obstacles) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(...o.size),
+        boxMat,
+      );
+      mesh.position.set(...o.pos);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+
+      const body = new CANNON.Body({
+        type: CANNON.Body.STATIC,
+        shape: new CANNON.Box(
+          new CANNON.Vec3(o.size[0] / 2, o.size[1] / 2, o.size[2] / 2),
+        ),
+        position: new CANNON.Vec3(...o.pos),
+      });
+      this.world.addBody(body);
+    }
+  }
+
+  private openThrowUi() {
+    if (this.didThrow) return;
+    this.throwUiOpen = true;
+    this.throwPad.open();
+  }
+
+  private commitThrow(result: ThrowResult) {
+    this.throwPad.close();
+    this.throwUiOpen = false;
+    this.pendingOrientation.pitch = result.pitch;
+    this.pendingOrientation.roll = result.roll;
+    this.throwBtn.disabled = true;
+
+    drawThrowThumbnail(
+      this.thumbCanvas,
+      result.path,
+      result.padWidth,
+      result.padHeight,
+    );
+    this.speedLabel.textContent = `${getThrowVelocity(result.power, MAX_THROW_VELOCITY).toFixed(1)} m/s`;
+    this.thumbEl.classList.remove("hidden");
+    this.thumbEl.classList.add("spawn-from-pad");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        this.thumbEl.classList.remove("spawn-from-pad");
+      });
+    });
+
+    window.clearTimeout(this.pendingThrowTimer);
+    this.pendingThrowTimer = window.setTimeout(() => {
+      this.pendingThrowTimer = 0;
+      this.performThrow(result.power);
+    }, 1000);
+  }
+
+  private performThrow(power: number) {
+    if (this.didThrow) return;
+    this.didThrow = true;
+    this.throwBtn.disabled = true;
+
+    // Throw along camera look direction
+    this.camera.getWorldDirection(this.lookDir);
+    this.throwDir.set(this.lookDir.x, this.lookDir.y, this.lookDir.z);
+    if (this.throwDir.length() > 1e-6) this.throwDir.normalize();
+
+    const speed = getThrowVelocity(power, MAX_THROW_VELOCITY);
+    this.discBody.velocity.set(
+      this.throwDir.x * speed,
+      this.throwDir.y * speed,
+      this.throwDir.z * speed,
+    );
+
+    this.applyDiscOrientation();
+
+    // Initial spin; DiscFlight.lockSpin keeps it on the face normal every tick
+    this.localSpin.set(0, THROW_SPIN, 0);
+    this.discBody.quaternion.vmult(this.localSpin, this.worldSpin);
+    this.discBody.angularVelocity.copy(this.worldSpin);
+
+    this.flight.onThrow(this.discBody, THROW_SPIN);
+  }
+
+  /** Disc plane follows camera, plus nose pitch / hyzer roll from the swipe. */
+  private applyDiscOrientation() {
+    this.discBody.quaternion.copy(
+      this.cannonFromThree(this.camera.quaternion),
+    );
+    this.pitchQuat.setFromAxisAngle(
+      new CANNON.Vec3(1, 0, 0),
+      this.pendingOrientation.pitch,
+    );
+    this.rollQuat.setFromAxisAngle(
+      new CANNON.Vec3(0, 0, 1),
+      this.pendingOrientation.roll,
+    );
+    this.discBody.quaternion.mult(this.pitchQuat, this.discBody.quaternion);
+    this.discBody.quaternion.mult(this.rollQuat, this.discBody.quaternion);
+    this.discBody.quaternion.normalize();
+  }
+
+  private cannonFromThree(q: THREE.Quaternion) {
+    this.tempQuat.set(q.x, q.y, q.z, q.w);
+    return this.tempQuat;
+  }
+
+  private resetDisc() {
+    window.clearTimeout(this.pendingThrowTimer);
+    this.pendingThrowTimer = 0;
+    this.didThrow = false;
+    this.throwBtn.disabled = false;
+    this.flight.onReset();
+    this.discBody.velocity.setZero();
+    this.discBody.angularVelocity.setZero();
+    this.discBody.angularFactor.set(1, 1, 1);
+    this.discMesh.visible = true;
+    this.pendingOrientation.pitch = 0;
+    this.pendingOrientation.roll = 0;
+    this.thumbEl.classList.add("hidden");
+    this.thumbEl.classList.remove("spawn-from-pad");
+    this.throwPad.close();
+    this.throwUiOpen = false;
+  }
+
+  private holdDiscInHand() {
+    const cam = this.camera;
+    // Match demo hold placement
+    const x = -Math.sin(cam.rotation.y) * HOLD_DISTANCE;
+    const y = Math.sin(cam.rotation.x) * HOLD_DISTANCE;
+    const z = -Math.cos(cam.rotation.y) * HOLD_DISTANCE;
+
+    this.discBody.position.set(
+      this.playerPos.x + x,
+      this.playerPos.y + y + HOLD_Y_OFFSET,
+      this.playerPos.z + z,
+    );
+    this.discBody.velocity.setZero();
+    this.discBody.angularVelocity.setZero();
+    this.applyDiscOrientation();
+  }
+
+  private syncDiscMesh() {
+    this.discMesh.position.set(
+      this.discBody.position.x,
+      this.discBody.position.y,
+      this.discBody.position.z,
+    );
+    this.discMesh.quaternion.set(
+      this.discBody.quaternion.x,
+      this.discBody.quaternion.y,
+      this.discBody.quaternion.z,
+      this.discBody.quaternion.w,
+    );
+  }
+
+  private update() {
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const locked = this.throwUiOpen;
+
+    this.controls.update(
+      dt,
+      this.moveStick.axes,
+      this.lookStick.axes,
+      locked,
+    );
+
+    if (this.didThrow) {
+      this.flight.tick(this.discBody, dt);
+    }
+
+    this.world.step(1 / 60, dt, 3);
+
+    if (this.didThrow) {
+      // Collisions can add tumble mid-step — re-lock spin to the face normal
+      this.flight.lockSpin(this.discBody);
+    } else {
+      this.holdDiscInHand();
+    }
+
+    this.syncDiscMesh();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private onResize = () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  };
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("resize", this.onResize);
+    this.controls.dispose();
+    this.moveStick.dispose();
+    this.lookStick.dispose();
+    this.throwPad.dispose();
+    this.renderer.dispose();
+  }
+}

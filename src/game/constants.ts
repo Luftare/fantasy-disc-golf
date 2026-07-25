@@ -1,0 +1,61 @@
+export type DiscStats = {
+  label: string;
+  color: string;
+  speed: number;
+  glide: number;
+  turn: number;
+  fade: number;
+};
+
+/** Ported from Luftare/frisbee-golf-demo discs */
+export const DISCS = {
+  stableDriver: {
+    label: "Stable Driver",
+    color: "#c0f",
+    speed: 13,
+    glide: 4,
+    turn: -0.8,
+    fade: 3.5,
+  },
+  unstableDriver: {
+    label: "Unstable Driver",
+    color: "#f52",
+    speed: 12,
+    glide: 4,
+    turn: -2,
+    fade: 3,
+  },
+  midrange: {
+    label: "Midrange",
+    color: "#2fa",
+    speed: 5,
+    glide: 4,
+    turn: 0,
+    fade: 2,
+  },
+  putter: {
+    label: "Putter",
+    color: "#755",
+    speed: 2,
+    glide: 3,
+    turn: 0,
+    fade: 1,
+  },
+} as const satisfies Record<string, DiscStats>;
+
+export const DEFAULT_DISC = DISCS.stableDriver;
+
+/** Disc mesh / collider scale from the demo */
+export const DISC_RADIUS = 0.2;
+export const DISC_HEIGHT = 0.03;
+
+/** Throw power curve from frisbee-thrower */
+export const MAX_THROW_VELOCITY = 22;
+/** Spin around disc normal on release (rad/s) — gyroscopic stability */
+export const THROW_SPIN = 28;
+export const HOLD_DISTANCE = 1.3;
+export const HOLD_Y_OFFSET = -0.3;
+export const PLAYER_EYE_HEIGHT = 1.6;
+export const PLAYER_MOVE_SPEED = 4.5;
+export const LOOK_SENSITIVITY = 1.4;
+export const MOUSE_LOOK_SENSITIVITY = 0.0022;

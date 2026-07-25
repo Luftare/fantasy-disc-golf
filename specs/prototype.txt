@@ -1,0 +1,49 @@
+Here's a game prototype I've built. It's a frisbee golf game made for desktop. What I want now is mobile version of it. 
+
+https://github.com/Luftare/frisbee-golf-demo
+
+Things I like about the earlier demo:
+- Disc flight characteristics feel right
+- Disc parameters feel pretty much accurate (speed, glide, turn, fade)
+--> https://www.innovadiscs.com/home/disc-golf-faq/flight-ratings-system/
+- Minimalistic graphics and collisions
+- Scoring in the basket feels right
+
+Things I don't like:
+- The terrain is built using spheres and boxes, things feel too blocky
+--> I would like to have more organic mesh that could have some realistic slopes to it
+--> Would be cool to have some heatmap-based method for designing the terrain
+- It lacks decorative terrain such as grass
+- It doesn't have gamification, it's more of a simulator
+- The controls are too deterministic: there isn't so much skill factor in play
+- The GUI looks like an engineer built it and given the lack of features it feels overwhelming
+
+So here's what I want to be built now as the first prototype:
+- Same scale: disc size, speed, physics
+- Simple flat ground with 3 rectangles placed as obstacles nearby
+- Controls:
+--> Walk around with left joystick
+--> Look around with right joystick
+- Center button to throw at that direction
+- Reset button that places the disc back at hand
+--> Show the disc similarly on the screen as in the demo
+
+Here's how the throwing works:
+It shows a rounded rectangle with disc illustrated at the bottom center. It shows different indicators showing which way the disc is thrown
+- top-right: anhyzer (tilted right)
+- top-left: hyzer (tilted left)
+- top-center: straight throw
+- Player swipes with finger upwards within the rectangle starting from the disc, and draws a line
+--> The faster the line is drawn, the faster the throw
+--> The distance must be at least 30% of the vertical area to be accepted
+--> Once the line is finished, the throw drawing thingie scales to top-left corner of the gui with the drawn line show as thumbnail with throw speed next to it
+--> Disc is thrown according to the throw parameters
+
+There's reset button top-right that simply returns the disc at the player's hand. The camera doesn't follow the dist; it stays where the thrower is.
+
+No menu at this point, right into this scene. Mobile-first controls. Allow movement with WASD and lookaround with mouse when F is held down. First-person view.
+
+Tech:
+- You decide which ever stack is suitable
+- This will be at the end quite simple game with terrain mesh editor to be implemented later
+- Web-app
