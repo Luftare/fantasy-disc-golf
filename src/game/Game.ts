@@ -15,6 +15,12 @@ import {
 import { DiscFlight, getThrowVelocity } from "./discFlight";
 import { createDiscGeometry, createDiscStamp, disposeDiscGeometries, updateDiscStamp } from "./discMesh";
 import { createTerrain, type Terrain } from "./terrain";
+import { placeCourseProps, isInsideOakCanopy, OAK_CANOPY_DAMP, type CourseProps } from "./courseProps";
+import {
+  loadTerrainTextures,
+  setupMeadowEnvironment,
+  type MeadowAtmosphere,
+} from "./environment";
 import { DiscBag } from "../ui/DiscBag";
 import { Joystick } from "../ui/Joystick";
 import { PlayerControls } from "../ui/PlayerControls";
@@ -47,6 +53,8 @@ export class Game {
   private readonly discBody: CANNON.Body;
   private readonly flight: DiscFlight;
   private readonly terrain: Terrain;
+  private atmosphere: MeadowAtmosphere | null = null;
+  private courseProps: CourseProps | null = null;
   private readonly tempQuat = new CANNON.Quaternion();
   private readonly pitchQuat = new CANNON.Quaternion();
   private readonly rollQuat = new CANNON.Quaternion();
@@ -67,7 +75,24 @@ export class Game {
   private readonly thumbCanvas: HTMLCanvasElement;
   private readonly speedLabel: HTMLElement;
 
-  constructor(canvas: HTMLCanvasElement) {
+  static async create(canvas: HTMLCanvasElement): Promise<Game> {
+    const textures = await loadTerrainTextures();
+    const game = new Game(canvas, textures);
+    game.atmosphere = await setupMeadowEnvironment(game.scene, game.renderer);
+    game.courseProps = await placeCourseProps(
+      game.scene,
+      game.world,
+      game.terrain.sampleHeight,
+      textures,
+      game.terrain.islandMask,
+    );
+    return game;
+  }
+
+  private constructor(
+    canvas: HTMLCanvasElement,
+    textures: Awaited<ReturnType<typeof loadTerrainTextures>>,
+  ) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -81,24 +106,22 @@ export class Game {
       60,
       window.innerWidth / window.innerHeight,
       0.1,
-      200,
+      220,
     );
-
-    this.scene.background = new THREE.Color("#c5d6c8");
-    this.scene.fog = new THREE.Fog("#c5d6c8", 40, 110);
 
     this.world.defaultContactMaterial.friction = 0.005;
     this.world.defaultContactMaterial.restitution = 0.1;
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
 
     this.buildLights();
-    this.terrain = this.buildGroundAndObstacles();
+    this.terrain = this.buildGroundAndObstacles(textures);
 
     this.discMat = new THREE.MeshStandardMaterial({
       color: DEFAULT_DISC.color,
       roughness: 0.42,
       metalness: 0.08,
       vertexColors: true,
+      envMapIntensity: 0.45,
     });
     // Lathe skin for rendering; collider stays a flat cylinder below.
     this.discMesh = new THREE.Mesh(
@@ -172,54 +195,24 @@ export class Game {
   }
 
   private buildLights() {
-    const ambient = new THREE.AmbientLight(0xaabbcc, 0.7);
-    this.scene.add(ambient);
-    const sun = new THREE.DirectionalLight(0xffffff, 0.85);
-    sun.position.set(-10, 40, 20);
+    const hemi = new THREE.HemisphereLight(0xe8d4f4, 0x3a4a3a, 0.62);
+    this.scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfff0e4, 1.12);
+    sun.position.set(-18, 32, 12);
     this.scene.add(sun);
+    // Soft mystical fill — pink/violet from the lee side
+    const myst = new THREE.DirectionalLight(0xc890ff, 0.22);
+    myst.position.set(14, 10, -18);
+    this.scene.add(myst);
   }
 
-  private buildGroundAndObstacles(): Terrain {
-    const terrain = createTerrain();
+  private buildGroundAndObstacles(
+    textures: Awaited<ReturnType<typeof loadTerrainTextures>>,
+  ): Terrain {
+    const terrain = createTerrain({ textures });
     this.scene.add(terrain.mesh);
+    this.scene.add(terrain.decor);
     this.world.addBody(terrain.body);
-
-    const boxMat = new THREE.MeshStandardMaterial({
-      color: "#8b7355",
-      roughness: 0.85,
-    });
-
-    const obstacles: {
-      size: [number, number, number];
-      xz: [number, number];
-    }[] = [
-      { size: [1.2, 1.6, 3.5], xz: [-3.5, -8] },
-      { size: [2.5, 2.2, 1.0], xz: [4, -12] },
-      { size: [1.0, 3.0, 1.0], xz: [0.5, -18] },
-    ];
-
-    for (const o of obstacles) {
-      const [x, z] = o.xz;
-      const y = terrain.sampleHeight(x, z) + o.size[1] / 2;
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(...o.size),
-        boxMat,
-      );
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-
-      const body = new CANNON.Body({
-        type: CANNON.Body.STATIC,
-        shape: new CANNON.Box(
-          new CANNON.Vec3(o.size[0] / 2, o.size[1] / 2, o.size[2] / 2),
-        ),
-        position: new CANNON.Vec3(x, y, z),
-      });
-      this.world.addBody(body);
-    }
-
     return terrain;
   }
 
@@ -386,9 +379,13 @@ export class Game {
       locked,
     );
 
-    const lim = this.terrain.size * 0.5 - 1.5;
-    this.playerPos.x = Math.min(lim, Math.max(-lim, this.playerPos.x));
-    this.playerPos.z = Math.min(lim, Math.max(-lim, this.playerPos.z));
+    const lim = this.terrain.clampToIsland(
+      this.playerPos.x,
+      this.playerPos.z,
+      0.9,
+    );
+    this.playerPos.x = lim.x;
+    this.playerPos.z = lim.z;
     this.playerPos.y =
       this.terrain.sampleHeight(this.playerPos.x, this.playerPos.z) +
       PLAYER_EYE_HEIGHT;
@@ -400,18 +397,33 @@ export class Game {
 
     if (this.didThrow) {
       this.flight.tick(this.discBody, dt);
+      this.applyOakCanopyDrag(dt);
     }
 
     this.world.step(1 / 60, dt, 3);
 
     if (this.didThrow) {
       this.flight.lockSpin(this.discBody);
+      if (this.discBody.position.y < -20) this.resetDisc();
     } else {
       this.holdDiscInHand();
     }
 
     this.syncDiscMesh();
+    this.terrain.tick(this.clock.elapsedTime);
+    this.atmosphere?.tick(this.clock.elapsedTime, this.camera);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Soften horizontal speed while the disc is inside an oak canopy sphere. */
+  private applyOakCanopyDrag(dt: number) {
+    const canopies = this.courseProps?.oakCanopies;
+    if (!canopies?.length) return;
+    const p = this.discBody.position;
+    if (!isInsideOakCanopy(canopies, p.x, p.y, p.z)) return;
+    const factor = Math.pow(OAK_CANOPY_DAMP, dt * 60);
+    this.discBody.velocity.x *= factor;
+    this.discBody.velocity.z *= factor;
   }
 
   private onKeyDown = (e: KeyboardEvent) => {

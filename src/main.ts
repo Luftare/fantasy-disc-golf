@@ -1,5 +1,6 @@
 import { Game } from "./game/Game";
 
 const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
-const game = new Game(canvas);
+
+const game = await Game.create(canvas);
 game.start();
