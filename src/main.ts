@@ -1,4 +1,8 @@
 import { Game } from "./game/Game";
+import { type LevelDef } from "./game/levels";
+import { MainMenu } from "./ui/MainMenu";
+import { PauseMenu } from "./ui/PauseMenu";
+import { ResultModal } from "./ui/ResultModal";
 
 /**
  * Block pinch / double-tap zoom on iOS Safari.
@@ -19,7 +23,6 @@ function lockViewportZoom() {
         e.preventDefault();
         return;
       }
-      // Rapid second tap — prevent Safari's double-tap zoom
       if (Date.now() - lastTouchEnd <= 350) {
         e.preventDefault();
       }
@@ -47,8 +50,52 @@ function lockViewportZoom() {
 async function main() {
   lockViewportZoom();
   const canvas = document.getElementById("game-canvas") as HTMLCanvasElement;
-  const game = await Game.create(canvas);
-  game.start();
+  const loading = document.getElementById("loading")!;
+  let game: Game | null = null;
+  let starting = false;
+
+  const returnToMenu = () => {
+    game?.dispose();
+    game = null;
+    pauseMenu.hide();
+    resultModal.hide();
+    mainMenu.show();
+  };
+
+  const pauseMenu = new PauseMenu({
+    onRestart: () => game?.restartLevel(),
+    onBackToMenu: returnToMenu,
+    onDropDisc: () => game?.dropDisc(),
+  });
+
+  const resultModal = new ResultModal({
+    onBackToMenu: returnToMenu,
+  });
+
+  const startLevel = async (level: LevelDef) => {
+    if (starting) return;
+    starting = true;
+    mainMenu.hide();
+    loading.classList.remove("hidden");
+    try {
+      game?.dispose();
+      game = await Game.create(canvas, level, {
+        pauseMenu,
+        resultModal,
+        onExitToMenu: returnToMenu,
+      });
+      game.start();
+    } catch (err) {
+      console.error(err);
+      mainMenu.show();
+    } finally {
+      loading.classList.add("hidden");
+      starting = false;
+    }
+  };
+
+  const mainMenu = new MainMenu({ onPlay: startLevel });
+  mainMenu.show();
 }
 
 main().catch((err) => {

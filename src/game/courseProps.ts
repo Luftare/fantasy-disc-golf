@@ -3,12 +3,13 @@ import * as CANNON from "cannon-es";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { TerrainTextures } from "./environment";
 import { createBasket, type Basket } from "./basket";
+import type { XZ } from "./levels";
 
 /** Flip to `true` to visualize oak canopy hitboxes. */
 export const DEBUG_OAK_HITBOXES = false;
 
 /** Sphere canopy trigger — roughly matches the demo foliage volume (r≈1.7 at y≈3.4). */
-export const OAK_CANOPY_RADIUS = 1.57; // ~15% smaller than 1.85
+export const OAK_CANOPY_RADIUS = 1.57;
 export const OAK_CANOPY_OFFSET_Y = 3.4;
 
 /**
@@ -24,62 +25,22 @@ export type OakCanopy = {
   radius: number;
 };
 
+export type CourseLayout = {
+  pines: XZ[];
+  oaks: XZ[];
+  rocks: XZ[];
+  basket: { x: number; z: number };
+  tee: { x: number; z: number };
+};
+
 export type CourseProps = {
   group: THREE.Group;
   oakCanopies: OakCanopy[];
   baskets: Basket[];
   /** Debug mesh group (empty if debug is off) */
   debugGroup: THREE.Group;
+  bodies: CANNON.Body[];
 };
-
-type XZ = readonly [number, number];
-
-/**
- * Demo layout (Luftare/frisbee-golf-demo), filtered to our ~80 m terrain.
- * Y is snapped to the heightfield at runtime.
- */
-const OAK_XZ: XZ[] = [
-  [2.616, -11.534],
-  [11.959, -18.569],
-  [7.63, -23.811],
-  [16.817, -29.548],
-  [8.637, 2.945],
-];
-
-const PINE_XZ: XZ[] = [
-  [-9.534, -14.688],
-  [-13.428, -13.595],
-  [-11.191, -8.542],
-  [17.426, -34.179],
-  [31.48, -11.003],
-  [-0.662, -34.066],
-  [4.724, -28.745],
-  [2.041, 22.665],
-  [10.973, 29.354],
-  [-30.904, 6.098],
-  [-26.136, -20.765],
-  [9.816, -1.068],
-  [24.697, -0.254],
-  [33.868, 7.42],
-  [28.777, 10.679],
-  [9.912, 6.48],
-  [13.15, 19.477],
-  [27.312, 15.75],
-];
-
-const ROCK_XZ: XZ[] = [
-  [14.361, -30.674],
-  [36.65, -17.912],
-  [35.111, -14.53],
-  [33.065, -15.439],
-  [32.306, -13.203],
-  [-5.043, 23.11],
-  [-6.024, 29.384],
-  [-12.713, 21.041],
-];
-
-/** Temporary: on the landmark hill so it's easy to spot. */
-const BASKET_SPOTS: XZ[] = [[-14, 6]];
 
 function cloneTemplate(src: THREE.Object3D): THREE.Object3D {
   const root = src.clone(true);
@@ -142,6 +103,7 @@ function addStaticBody(
   x: number,
   y: number,
   z: number,
+  bodies: CANNON.Body[],
 ) {
   const body = new CANNON.Body({ type: CANNON.Body.STATIC });
   for (const { shape, offset } of shapes) {
@@ -149,6 +111,7 @@ function addStaticBody(
   }
   body.position.set(x, y, z);
   world.addBody(body);
+  bodies.push(body);
   return body;
 }
 
@@ -178,6 +141,44 @@ function createOakHitboxDebugMesh(radius: number): THREE.Mesh {
   return mesh;
 }
 
+/** Slightly elevated square tee platform. */
+function createTeePad(
+  group: THREE.Group,
+  world: CANNON.World,
+  bodies: CANNON.Body[],
+  x: number,
+  z: number,
+  groundY: number,
+) {
+  const padH = 0.16;
+  const padSize = 2.2;
+  const y = groundY + padH * 0.5 + 0.02;
+  const mat = new THREE.MeshStandardMaterial({
+    color: "#6b5a42",
+    roughness: 0.88,
+    metalness: 0.04,
+    envMapIntensity: 0.25,
+  });
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(padSize, padH, padSize),
+    mat,
+  );
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = "tee-pad";
+  group.add(mesh);
+
+  addStaticBody(
+    world,
+    [{ shape: new CANNON.Box(new CANNON.Vec3(padSize / 2, padH / 2, padSize / 2)) }],
+    x,
+    y,
+    z,
+    bodies,
+  );
+}
+
 /** True if point is inside any oak canopy sphere. */
 export function isInsideOakCanopy(
   canopies: OakCanopy[],
@@ -195,14 +196,14 @@ export function isInsideOakCanopy(
 }
 
 /**
- * Place colliding pines, oaks, and rocks from the original A-Frame demo
- * (same scales, offsets, and collider sizes).
+ * Place colliding pines, oaks, rocks, tee pad, and basket for a level layout.
  */
 export async function placeCourseProps(
   scene: THREE.Scene,
   world: CANNON.World,
   sampleHeight: (x: number, z: number) => number,
   textures: TerrainTextures,
+  layout: CourseLayout,
   islandMask?: (x: number, z: number) => number,
 ): Promise<CourseProps> {
   const loader = new GLTFLoader();
@@ -227,11 +228,21 @@ export async function placeCourseProps(
 
   const oakCanopies: OakCanopy[] = [];
   const baskets: Basket[] = [];
+  const bodies: CANNON.Body[] = [];
 
   const onIsland = (x: number, z: number) =>
     !islandMask || islandMask(x, z) > 0.28;
 
-  for (const [x, z] of PINE_XZ) {
+  createTeePad(
+    group,
+    world,
+    bodies,
+    layout.tee.x,
+    layout.tee.z,
+    sampleHeight(layout.tee.x, layout.tee.z),
+  );
+
+  for (const [x, z] of layout.pines) {
     if (!onIsland(x, z)) continue;
     const y = sampleHeight(x, z);
     const root = new THREE.Group();
@@ -242,17 +253,17 @@ export async function placeCourseProps(
     root.add(model);
     group.add(root);
 
-    // Demo: static trunk cylinder r=0.3 h=10.5 at entity origin
     addStaticBody(
       world,
       [{ shape: new CANNON.Cylinder(0.3, 0.3, 10.5, 8) }],
       x,
       y,
       z,
+      bodies,
     );
   }
 
-  for (const [x, z] of OAK_XZ) {
+  for (const [x, z] of layout.oaks) {
     if (!onIsland(x, z)) continue;
     const y = sampleHeight(x, z);
     const root = new THREE.Group();
@@ -263,13 +274,13 @@ export async function placeCourseProps(
     root.add(model);
     group.add(root);
 
-    // Demo: static trunk cylinder r=0.3 h=7
     addStaticBody(
       world,
       [{ shape: new CANNON.Cylinder(0.3, 0.3, 7, 8) }],
       x,
       y,
       z,
+      bodies,
     );
 
     const canopy: OakCanopy = {
@@ -287,7 +298,7 @@ export async function placeCourseProps(
     }
   }
 
-  for (const [x, z] of ROCK_XZ) {
+  for (const [x, z] of layout.rocks) {
     if (!onIsland(x, z)) continue;
     const y = sampleHeight(x, z);
     const root = new THREE.Group();
@@ -299,7 +310,6 @@ export async function placeCourseProps(
     root.add(model);
     group.add(root);
 
-    // Demo: two static spheres
     addStaticBody(
       world,
       [
@@ -315,16 +325,18 @@ export async function placeCourseProps(
       x,
       y,
       z,
+      bodies,
     );
   }
 
-  for (const [x, z] of BASKET_SPOTS) {
-    if (!onIsland(x, z)) continue;
-    const y = sampleHeight(x, z);
-    baskets.push(createBasket(scene, world, x, y, z));
+  if (onIsland(layout.basket.x, layout.basket.z)) {
+    const y = sampleHeight(layout.basket.x, layout.basket.z);
+    baskets.push(
+      createBasket(scene, world, layout.basket.x, y, layout.basket.z),
+    );
   }
 
   group.add(debugGroup);
   scene.add(group);
-  return { group, oakCanopies, baskets, debugGroup };
+  return { group, oakCanopies, baskets, debugGroup, bodies };
 }

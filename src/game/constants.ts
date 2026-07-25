@@ -66,3 +66,10 @@ export const PLAYER_EYE_HEIGHT = 1.6;
 export const PLAYER_MOVE_SPEED = 4.5;
 export const LOOK_SENSITIVITY = 1.4;
 export const MOUSE_LOOK_SENSITIVITY = 0.0022;
+
+/** Movement radius around tee / lie after pickup (meters) */
+export const LIE_RADIUS = 1;
+/** Distance at which the pick-up button appears (meters) */
+export const PICKUP_RADIUS = 1;
+/** Disc is OB once its altitude is this far below sampled ground */
+export const OOB_BELOW_GROUND = 0.3;

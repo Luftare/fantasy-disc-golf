@@ -16,7 +16,52 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
-      <div id="hud">
+      <div id="main-menu" aria-hidden="false">
+        <div class="menu-panel">
+          <p class="menu-kicker">Floating meadow</p>
+          <h1 class="menu-title">Friba</h1>
+          <p class="menu-sub">Finish each hole at or under par to unlock the next.</p>
+          <div id="level-list" class="level-list" role="list"></div>
+        </div>
+      </div>
+
+      <div id="loading" class="hidden" aria-live="polite">Loading hole…</div>
+
+      <div id="overview-hud" class="hidden" aria-hidden="true">
+        <button id="overview-back" type="button" class="overview-back">
+          Back
+        </button>
+        <div class="overview-heading">
+          <p id="overview-meta" class="overview-meta">Hole 1 · Par 3</p>
+          <h2 id="overview-title" class="overview-title">Meadow Opening</h2>
+        </div>
+        <div class="overview-focus" role="group" aria-label="Map focus">
+          <button
+            id="overview-focus-tee"
+            type="button"
+            class="overview-focus__btn is-active"
+            aria-pressed="true"
+          >
+            Tee
+          </button>
+          <button
+            id="overview-focus-basket"
+            type="button"
+            class="overview-focus__btn"
+            aria-pressed="false"
+          >
+            Basket
+          </button>
+        </div>
+        <button id="overview-confirm" type="button" class="overview-confirm">
+          Tee off
+        </button>
+      </div>
+
+      <div id="hud" class="hidden">
+        <button id="hud-menu-btn" type="button" aria-label="Open menu">Menu</button>
+        <div id="stroke-hud" aria-live="polite">0 · Par 3</div>
+
         <div
           id="disc-bag"
           class="disc-bag"
@@ -31,6 +76,10 @@
 
         <div id="basket-toast" aria-live="polite"></div>
 
+        <button id="pickup-btn" type="button" class="pickup-btn hidden">
+          Pick up disc
+        </button>
+
         <div id="joystick-left" class="joystick" data-stick="move">
           <div class="joystick__base">
             <div class="joystick__knob"></div>
@@ -41,6 +90,35 @@
           <div class="joystick__base">
             <div class="joystick__knob"></div>
           </div>
+        </div>
+      </div>
+
+      <div id="pause-modal" class="modal hidden" aria-hidden="true">
+        <div class="modal__card" role="dialog" aria-labelledby="pause-title">
+          <h2 id="pause-title">Paused</h2>
+          <button id="pause-restart" type="button" class="modal__btn">
+            Restart level
+          </button>
+          <button id="pause-drop" type="button" class="modal__btn modal__btn--ghost">
+            Drop disc
+          </button>
+          <button id="pause-menu" type="button" class="modal__btn modal__btn--ghost">
+            Back to menu
+          </button>
+          <button id="pause-close" type="button" class="modal__btn modal__btn--quiet">
+            Resume
+          </button>
+        </div>
+      </div>
+
+      <div id="result-modal" class="modal hidden" aria-hidden="true">
+        <div class="modal__card" role="dialog" aria-labelledby="result-title">
+          <h2 id="result-title">Basket!</h2>
+          <p id="result-detail" class="modal__detail"></p>
+          <p id="result-unlock" class="modal__unlock hidden"></p>
+          <button id="result-menu" type="button" class="modal__btn">
+            Back to menu
+          </button>
         </div>
       </div>
     </div>

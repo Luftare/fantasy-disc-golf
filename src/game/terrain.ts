@@ -5,6 +5,14 @@ import {
   type TerrainTextures,
 } from "./environment";
 
+export type TerrainHill = {
+  x: number;
+  z: number;
+  amp: number;
+  sx?: number;
+  sz?: number;
+};
+
 export type TerrainOptions = {
   size?: number;
   segments?: number;
@@ -12,6 +20,10 @@ export type TerrainOptions = {
   midAmp?: number;
   detailAmp?: number;
   teeFlatRadius?: number;
+  /** Tee flatten center (world XZ) */
+  tee?: { x: number; z: number };
+  /** Extra Gaussian hills on top of FBM */
+  hills?: TerrainHill[];
   textures: TerrainTextures;
 };
 
@@ -21,6 +33,8 @@ export type Terrain = {
   body: CANNON.Body;
   sampleHeight: (x: number, z: number) => number;
   islandMask: (x: number, z: number) => number;
+  /** True when still on the playable island surface */
+  isInBounds: (x: number, z: number, maskMin?: number) => boolean;
   clampToIsland: (
     x: number,
     z: number,
@@ -157,6 +171,11 @@ export function createTerrain(options: TerrainOptions): Terrain {
   const midAmp = options.midAmp ?? DEFAULTS.midAmp;
   const detailAmp = options.detailAmp ?? DEFAULTS.detailAmp;
   const teeFlatRadius = options.teeFlatRadius ?? DEFAULTS.teeFlatRadius;
+  const teeX = options.tee?.x ?? 0;
+  const teeZ = options.tee?.z ?? 4;
+  const landmarkHills = options.hills ?? [
+    { x: -14, z: 6, amp: 9.5, sx: 0.085, sz: 0.11 },
+  ];
   const { textures } = options;
 
   const half = size / 2;
@@ -171,19 +190,23 @@ export function createTerrain(options: TerrainOptions): Terrain {
     const hills = fbm(x * 0.028, z * 0.028, 4) * hillAmp;
     const mid = fbm(x * 0.09 + 20, z * 0.09 - 7, 3) * midAmp;
     const detail = fbm(x * 0.35 - 3, z * 0.35 + 11, 2) * detailAmp;
-    const hx = x - -14;
-    const hz = z - 6;
-    const landmark =
-      Math.exp(-(hx * 0.085) * (hx * 0.085) - (hz * 0.11) * (hz * 0.11)) * 9.5;
-    return hills + mid + detail + landmark;
+    let landmarks = 0;
+    for (const hill of landmarkHills) {
+      const hx = x - hill.x;
+      const hz = z - hill.z;
+      const sx = hill.sx ?? 0.085;
+      const sz = hill.sz ?? 0.11;
+      landmarks += Math.exp(-(hx * sx) * (hx * sx) - (hz * sz) * (hz * sz)) * hill.amp;
+    }
+    return hills + mid + detail + landmarks;
   };
 
-  const teeRaw = rawHeight(0, 4);
+  const teeRaw = rawHeight(teeX, teeZ);
 
   /** Playable surface height (grass top). */
   const surfaceHeight = (x: number, z: number) => {
     let h = rawHeight(x, z) - teeRaw * 0.55;
-    const teeDist = Math.hypot(x, z - 4);
+    const teeDist = Math.hypot(x - teeX, z - teeZ);
     const flat = 1 - smoothstep(teeFlatRadius * 0.35, teeFlatRadius, teeDist);
     return h * (1 - flat * 0.92) + flat * 0.02;
   };
@@ -271,6 +294,7 @@ export function createTerrain(options: TerrainOptions): Terrain {
     sampleHeight: surfaceHeight,
     size,
     islandMask,
+    isInBounds: (x, z, maskMin = 0.28) => islandMask(x, z) >= maskMin,
     clampToIsland: (x, z, margin = 0.9) =>
       clampToIslandXZ(x, z, baseR, islandCx, islandCz, margin),
     tick: (time: number) => {

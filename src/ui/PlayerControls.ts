@@ -53,17 +53,33 @@ export class PlayerControls {
     return this._pitch;
   }
 
+  setPose(x: number, y: number, z: number, yaw: number, pitch = 0) {
+    this.position.set(x, y, z);
+    this._yaw = yaw;
+    this._pitch = pitch;
+    this.camera.position.copy(this.position);
+    this.camera.rotation.set(this._pitch, this._yaw, 0);
+  }
+
+  /** Face a world XZ target from the current position. */
+  faceToward(tx: number, tz: number) {
+    this._yaw = Math.atan2(-(tx - this.position.x), -(tz - this.position.z));
+    this._pitch = 0;
+    this.camera.rotation.set(this._pitch, this._yaw, 0);
+  }
+
   update(
     dt: number,
     moveStick: StickAxes,
     lookStick: StickAxes,
     locked: boolean,
   ) {
-    if (!locked) {
-      this._yaw -= lookStick.x * LOOK_SENSITIVITY * dt;
-      this._pitch -= lookStick.y * LOOK_SENSITIVITY * dt;
-      this._pitch = Math.max(-1.2, Math.min(1.2, this._pitch));
+    // Looking is always allowed; `locked` only freezes locomotion
+    this._yaw -= lookStick.x * LOOK_SENSITIVITY * dt;
+    this._pitch -= lookStick.y * LOOK_SENSITIVITY * dt;
+    this._pitch = Math.max(-1.2, Math.min(1.2, this._pitch));
 
+    if (!locked) {
       let mx = moveStick.x;
       let mz = moveStick.y;
 
@@ -81,7 +97,6 @@ export class PlayerControls {
       if (len > 0.001) {
         const sin = Math.sin(this._yaw);
         const cos = Math.cos(this._yaw);
-        // Forward is -Z in Three.js when yaw=0
         this.position.x += (mx * cos + mz * sin) * PLAYER_MOVE_SPEED * dt;
         this.position.z += (-mx * sin + mz * cos) * PLAYER_MOVE_SPEED * dt;
       }

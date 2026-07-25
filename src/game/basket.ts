@@ -128,10 +128,11 @@ export function createBasket(
 
   const trigger: BasketTrigger = {
     x,
-    y: groundY + 0.9,
+    // Cover chains + lower tray so a disc that settles in the cage still scores
+    y: groundY + 0.7,
     z,
-    radius: 0.4,
-    halfHeight: 0.35,
+    radius: 0.52,
+    halfHeight: 0.55,
   };
 
   return { group, trigger };
