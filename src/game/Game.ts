@@ -81,7 +81,6 @@ export class Game {
   private scoredBasket = false;
   private basketToastTimer = 0;
 
-  private readonly throwBtn: HTMLButtonElement;
   private readonly discBag: DiscBag;
   private readonly thumbEl: HTMLElement;
   private readonly thumbCanvas: HTMLCanvasElement;
@@ -165,7 +164,6 @@ export class Game {
       document.getElementById("joystick-right")!,
     );
 
-    this.throwBtn = document.getElementById("throw-btn") as HTMLButtonElement;
     this.thumbEl = document.getElementById("throw-thumbnail")!;
     this.thumbCanvas = document.getElementById(
       "throw-thumb-canvas",
@@ -190,7 +188,6 @@ export class Game {
       },
     });
 
-    this.throwBtn.addEventListener("click", () => this.onCenterButton());
     this.canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
     this.canvas.addEventListener("pointerup", this.onCanvasPointerUp);
     this.canvas.addEventListener("pointercancel", this.onCanvasPointerCancel);
@@ -242,14 +239,8 @@ export class Game {
 
   private setCenterMode(mode: "throw" | "reset") {
     if (mode === "reset") {
-      this.throwBtn.textContent = "Reset";
-      this.throwBtn.setAttribute("aria-label", "Reset disc");
-      this.throwBtn.classList.add("is-reset");
       this.discBag.setEnabled(false);
     } else {
-      this.throwBtn.textContent = "Throw";
-      this.throwBtn.setAttribute("aria-label", "Open throw");
-      this.throwBtn.classList.remove("is-reset");
       this.discBag.setEnabled(true);
     }
   }

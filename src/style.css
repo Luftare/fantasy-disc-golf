@@ -15,6 +15,8 @@
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
   touch-action: none;
 }
@@ -29,12 +31,17 @@ body,
   background: #0b140e;
   font-family: "Avenir Next", "Segoe UI", sans-serif;
   color: var(--text);
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 #game-canvas {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 #hud {
@@ -60,7 +67,7 @@ body,
   width: 86px;
   height: 70px;
   z-index: 4;
-  touch-action: manipulation;
+  touch-action: none;
 }
 
 #disc-bag.is-open,
@@ -306,40 +313,6 @@ body,
 #disc-bag.is-open .disc-bag__hint,
 #disc-bag.is-closing .disc-bag__hint {
   opacity: 0;
-}
-
-#throw-btn {
-  position: absolute;
-  right: calc(45px + var(--safe-right));
-  bottom: calc(188px + var(--safe-bottom));
-  left: auto;
-  transform: none;
-  width: 78px;
-  height: 78px;
-  border-radius: 50%;
-  border: 2px solid rgba(212, 240, 106, 0.55);
-  background: radial-gradient(
-    circle at 35% 30%,
-    #f2ffb0 0%,
-    #b6d84a 55%,
-    #6f9a28 100%
-  );
-  color: #122010;
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-}
-
-#throw-btn.is-reset {
-  border-color: rgba(255, 180, 120, 0.55);
-  background: radial-gradient(
-    circle at 35% 30%,
-    #ffe0b8 0%,
-    #e09a55 55%,
-    #a85f28 100%
-  );
 }
 
 #throw-thumbnail {
