@@ -44,16 +44,20 @@ export class MainMenu {
       else if (!level.playable) btn.classList.add("is-placeholder");
 
       const best = progress.best[String(level.id)];
+      const isRange = level.mode === "range";
       const status = !unlocked
         ? "Locked"
         : !level.playable
           ? "Coming soon"
-          : best !== undefined
-            ? `Best ${best}`
-            : `Par ${level.par}`;
+          : isRange
+            ? "Practice"
+            : best !== undefined
+              ? `Best ${best}`
+              : `Par ${level.par}`;
 
+      const numLabel = isRange ? "∞" : String(level.id);
       btn.innerHTML = `
-        <span class="level-card__num">${level.id}</span>
+        <span class="level-card__num">${numLabel}</span>
         <span class="level-card__body">
           <span class="level-card__name">${level.name}</span>
           <span class="level-card__meta">${status}</span>

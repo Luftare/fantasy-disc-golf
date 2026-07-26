@@ -29,7 +29,8 @@ export type CourseLayout = {
   pines: XZ[];
   oaks: XZ[];
   rocks: XZ[];
-  basket: { x: number; z: number };
+  /** All baskets to place (range may have several) */
+  baskets: { x: number; z: number }[];
   tee: { x: number; z: number };
 };
 
@@ -329,11 +330,10 @@ export async function placeCourseProps(
     );
   }
 
-  if (onIsland(layout.basket.x, layout.basket.z)) {
-    const y = sampleHeight(layout.basket.x, layout.basket.z);
-    baskets.push(
-      createBasket(scene, world, layout.basket.x, y, layout.basket.z),
-    );
+  for (const spot of layout.baskets) {
+    if (!onIsland(spot.x, spot.z)) continue;
+    const y = sampleHeight(spot.x, spot.z);
+    baskets.push(createBasket(scene, world, spot.x, y, spot.z));
   }
 
   group.add(debugGroup);

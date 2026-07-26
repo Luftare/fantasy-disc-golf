@@ -7,6 +7,9 @@ export const BASKET_DAMP = 0.7;
 /** Must stay in the chains this long to count as a make (demo: 1000ms). */
 export const BASKET_SCORE_HOLD_MS = 1000;
 
+export const BASKET_BAND_COLOR = "#e8c84a";
+export const BASKET_SCORED_COLOR = "#ff7a28";
+
 export type BasketTrigger = {
   x: number;
   y: number;
@@ -18,6 +21,7 @@ export type BasketTrigger = {
 export type Basket = {
   group: THREE.Group;
   trigger: BasketTrigger;
+  bandMat: THREE.MeshStandardMaterial;
 };
 
 /**
@@ -41,8 +45,8 @@ export function createBasket(
     roughness: 0.4,
     envMapIntensity: 0.5,
   });
-  const band = new THREE.MeshStandardMaterial({
-    color: "#e8c84a",
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: BASKET_BAND_COLOR,
     metalness: 0.35,
     roughness: 0.45,
     envMapIntensity: 0.45,
@@ -100,7 +104,7 @@ export function createBasket(
   // Upper band — demo: r=0.5 h=0.2 at y=1.25, yellow
   const upper = new THREE.Mesh(
     new THREE.CylinderGeometry(0.5, 0.5, 0.2, 24),
-    band,
+    bandMat,
   );
   upper.position.y = 1.25;
   upper.castShadow = true;
@@ -135,7 +139,11 @@ export function createBasket(
     halfHeight: 0.55,
   };
 
-  return { group, trigger };
+  return { group, trigger, bandMat };
+}
+
+export function setBasketScored(basket: Basket, scored: boolean) {
+  basket.bandMat.color.set(scored ? BASKET_SCORED_COLOR : BASKET_BAND_COLOR);
 }
 
 export function isInsideBasketTrigger(

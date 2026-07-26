@@ -70,6 +70,7 @@ async function main() {
 
   const resultModal = new ResultModal({
     onBackToMenu: returnToMenu,
+    onPlayAgain: () => game?.restartLevel(),
   });
 
   const startLevel = async (level: LevelDef) => {

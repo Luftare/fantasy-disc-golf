@@ -33,7 +33,10 @@ import {
   BASKET_DAMP,
   BASKET_SCORE_HOLD_MS,
   isInsideBasketTrigger,
+  setBasketScored,
+  type Basket,
 } from "./basket";
+import { createLightBeam, disposeLightBeam } from "./lightBeam";
 import {
   loadTerrainTextures,
   setupMeadowEnvironment,
@@ -42,6 +45,7 @@ import {
 } from "./environment";
 import {
   layoutTrees,
+  levelBaskets,
   recordLevelFinish,
   scoreLabel,
   type LevelDef,
@@ -100,6 +104,7 @@ export class Game {
   private readonly discMesh: THREE.Mesh;
   private readonly discStamp: THREE.Mesh;
   private readonly discMat: THREE.MeshStandardMaterial;
+  private readonly discBeam: THREE.Mesh;
   private readonly discBody: CANNON.Body;
   private readonly flight: DiscFlight;
   private readonly terrain: Terrain;
@@ -170,7 +175,7 @@ export class Game {
         pines: trees.pines,
         oaks: trees.oaks,
         rocks: trees.rocks,
-        basket: level.basket,
+        baskets: levelBaskets(level),
         tee: level.tee,
       },
       game.terrain.islandMask,
@@ -200,7 +205,7 @@ export class Game {
       60,
       window.innerWidth / window.innerHeight,
       0.1,
-      220,
+      Math.max(220, (level.terrainSize ?? 80) * 1.6),
     );
 
     this.world.defaultContactMaterial.friction = 0.005;
@@ -226,6 +231,10 @@ export class Game {
     this.discStamp = createDiscStamp(DEFAULT_DISC);
     this.discMesh.add(this.discStamp);
     this.scene.add(this.discMesh);
+
+    this.discBeam = createLightBeam(LIE_RADIUS, 28, 0xb8d8f0, 0.12);
+    this.discBeam.visible = false;
+    this.scene.add(this.discBeam);
 
     this.discBody = new CANNON.Body({
       mass: 5,
@@ -327,6 +336,10 @@ export class Game {
       name: this.level.name,
       hole: this.level.id,
       par: this.level.par,
+      meta:
+        this.level.mode === "range"
+          ? "Practice range · free throws"
+          : undefined,
     });
 
     this.clearOverview();
@@ -341,6 +354,7 @@ export class Game {
     );
 
     this.discMesh.visible = false;
+    this.discBeam.visible = false;
     this.discBag.setEnabled(false);
     this.applyOverviewFog();
     this.camera.up.copy(this.worldUp);
@@ -352,7 +366,8 @@ export class Game {
     const fog = this.scene.fog;
     if (fog instanceof THREE.FogExp2) {
       this.overviewFogSaved = fog.density;
-      fog.density = 0.011;
+      // Large ranges need thinner fog so the tee still reads from birds-eye
+      fog.density = this.isRangeMode() ? 0.004 : 0.011;
     }
   }
 
@@ -485,6 +500,7 @@ export class Game {
     this.restoreOverviewFog();
     this.clearOverview();
     this.camera.up.set(0, 1, 0);
+    this.resetBasketLooks();
     this.spawnAtTee();
     this.showHud(true);
   }
@@ -507,6 +523,16 @@ export class Game {
     this.discBag.setEnabled(true);
   }
 
+  private resetBasketLooks() {
+    const baskets = this.courseProps?.baskets;
+    if (!baskets) return;
+    for (const b of baskets) setBasketScored(b, false);
+  }
+
+  private isRangeMode() {
+    return this.level.mode === "range";
+  }
+
   private buildLights() {
     const hemi = new THREE.HemisphereLight(0xe8d4f4, 0x3a4a3a, 0.62);
     this.scene.add(hemi);
@@ -522,8 +548,13 @@ export class Game {
     textures: TerrainTextures,
     level: LevelDef,
   ): Terrain {
+    const size = level.terrainSize ?? 80;
     const terrain = createTerrain({
       textures,
+      size,
+      segments: size > 120 ? 128 : undefined,
+      hillAmp: level.hillAmp,
+      midAmp: level.midAmp,
       tee: level.tee,
       teeFlatRadius: level.teeFlatRadius ?? 6,
       hills: level.hills,
@@ -535,6 +566,10 @@ export class Game {
   }
 
   private updateStrokeHud() {
+    if (this.isRangeMode()) {
+      this.strokeEl.textContent = `${this.strokes} throws`;
+      return;
+    }
     this.strokeEl.textContent = `${this.strokes} · Par ${this.level.par}`;
   }
 
@@ -604,6 +639,9 @@ export class Game {
     this.updateStrokeHud();
     this.basketHoldMs = 0;
     this.scoredBasket = false;
+    // Lie for OB / reset is where this throw left from
+    this.markX = this.playerPos.x;
+    this.markZ = this.playerPos.z;
     this.pendingOrientation.pitch = result.pitch;
     this.pendingOrientation.roll = result.roll;
     this.discBag.setEnabled(false);
@@ -652,20 +690,30 @@ export class Game {
     return y < ground - OOB_BELOW_GROUND;
   }
 
-  /** OOB: return disc to hand at the current mark (stroke already counted). */
+  /** OOB: place the disc back at the throw lie (stroke already counted). */
   private returnOutOfBounds() {
     if (this.phase !== "flight") return;
     this.showToast("Out of bounds");
-    const y =
-      this.terrain.sampleHeight(this.markX, this.markZ) + PLAYER_EYE_HEIGHT;
-    this.controls.setPose(
-      this.markX,
-      y,
-      this.markZ,
-      this.controls.yawAngle,
-      this.controls.pitchAngle,
-    );
+    this.phase = "grounded";
+    this.flight.onReset();
+    this.discBag.setEnabled(false);
+    const y = this.terrain.sampleHeight(this.markX, this.markZ) + 0.05;
+    this.discBody.position.set(this.markX, y, this.markZ);
+    this.discBody.velocity.setZero();
+    this.discBody.angularVelocity.setZero();
+    this.discBody.quaternion.setFromEuler(0, 0, 0);
+    this.discMesh.visible = true;
+    this.setPickupVisible(false);
+    this.updatePickupPrompt();
+  }
+
+  /** Practice range: recall disc to hand at the player's current spot. */
+  private returnDiscForRange() {
+    this.markX = this.playerPos.x;
+    this.markZ = this.playerPos.z;
     this.putDiscInHand();
+    this.scoredBasket = false;
+    this.basketHoldMs = 0;
   }
 
   private onDiscLanded() {
@@ -685,6 +733,7 @@ export class Game {
   }
 
   private constrainToMark() {
+    if (this.isRangeMode()) return;
     const dx = this.playerPos.x - this.markX;
     const dz = this.playerPos.z - this.markZ;
     const r = Math.hypot(dx, dz);
@@ -722,6 +771,12 @@ export class Game {
       this.discBody.quaternion.z,
       this.discBody.quaternion.w,
     );
+    this.discBeam.position.set(
+      this.discBody.position.x,
+      this.discBody.position.y,
+      this.discBody.position.z,
+    );
+    this.discBeam.visible = this.phase === "grounded" && this.discMesh.visible;
   }
 
   private update() {
@@ -749,8 +804,7 @@ export class Game {
       this.pauseMenu.isOpen ||
       this.resultModal.isOpen ||
       this.phase === "complete";
-    const moveLocked =
-      uiBlocked || this.phase === "flight" || this.phase === "complete";
+    const moveLocked = uiBlocked;
 
     this.controls.update(
       dt,
@@ -843,10 +897,10 @@ export class Game {
     if (!baskets?.length) return;
 
     const p = this.discBody.position;
-    let inside = false;
+    let inside: Basket | null = null;
     for (const b of baskets) {
       if (isInsideBasketTrigger(b.trigger, p.x, p.y, p.z)) {
-        inside = true;
+        inside = b;
         break;
       }
     }
@@ -863,16 +917,26 @@ export class Game {
     this.basketHoldMs += dt * 1000;
     if (this.basketHoldMs >= BASKET_SCORE_HOLD_MS) {
       this.scoredBasket = true;
-      this.onBasketScore();
+      this.onBasketScore(inside);
     }
   }
 
-  private onBasketScore() {
-    this.phase = "complete";
+  private onBasketScore(basket: Basket) {
+    setBasketScored(basket, true);
     this.discBody.velocity.setZero();
     this.discBody.angularVelocity.setZero();
     this.flight.onReset();
     this.flight.isLanded = true;
+
+    if (this.isRangeMode()) {
+      this.showToast("Basket!");
+      this.phase = "grounded";
+      this.setPickupVisible(false);
+      this.updatePickupPrompt();
+      return;
+    }
+
+    this.phase = "complete";
 
     const { madePar, unlockedNext } = recordLevelFinish(
       this.level,
@@ -935,7 +999,9 @@ export class Game {
     if (
       this.pauseMenu.isOpen ||
       this.resultModal.isOpen ||
-      this.phase !== "ready"
+      this.phase === "complete" ||
+      this.phase === "overview" ||
+      this.phase === "intro"
     ) {
       return;
     }
@@ -947,7 +1013,24 @@ export class Game {
       window.innerWidth,
       window.innerHeight,
     );
-    if (result) this.performThrow(result);
+
+    const rangeActive =
+      this.isRangeMode() &&
+      (this.phase === "flight" || this.phase === "grounded");
+
+    if (result) {
+      if (this.phase === "ready" || rangeActive) {
+        if (this.phase !== "ready") {
+          this.putDiscInHand();
+          this.holdDiscInHand();
+        }
+        this.performThrow(result);
+      }
+      return;
+    }
+
+    // Tap: recall disc on the practice range (even mid-flight)
+    if (rangeActive) this.returnDiscForRange();
   };
 
   private onCanvasPointerCancel = () => {
@@ -1022,6 +1105,8 @@ export class Game {
     this.scene.remove(this.terrain.mesh);
     this.scene.remove(this.terrain.decor);
     this.scene.remove(this.discMesh);
+    this.scene.remove(this.discBeam);
+    disposeLightBeam(this.discBeam);
     disposeDiscGeometries();
     this.renderer.dispose();
   }

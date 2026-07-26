@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { LevelDef } from "./levels";
+import { levelBaskets, type LevelDef } from "./levels";
 
 export type HoleOverview = {
   group: THREE.Group;
@@ -103,15 +103,16 @@ export function createHoleOverview(
   group.name = "hole-overview";
 
   const teeY = sampleHeight(level.tee.x, level.tee.z);
-  const basketY = sampleHeight(level.basket.x, level.basket.z);
+  const baskets = levelBaskets(level);
+  const primary = level.basket;
 
-  // --- Route (follows terrain) ---
+  // --- Route (follows terrain) — primary basket only ---
   const routePts: THREE.Vector3[] = [];
   const steps = 40;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    const x = level.tee.x + (level.basket.x - level.tee.x) * t;
-    const z = level.tee.z + (level.basket.z - level.tee.z) * t;
+    const x = level.tee.x + (primary.x - level.tee.x) * t;
+    const z = level.tee.z + (primary.z - level.tee.z) * t;
     routePts.push(new THREE.Vector3(x, sampleHeight(x, z) + 0.55, z));
   }
   const routeGeo = new THREE.BufferGeometry().setFromPoints(routePts);
@@ -155,26 +156,37 @@ export function createHoleOverview(
   teeGroup.add(teeRing, teeSq, teeBeam, teeLabel);
   group.add(teeGroup);
 
-  // --- Basket ---
-  const basketGroup = new THREE.Group();
-  basketGroup.position.set(level.basket.x, basketY, level.basket.z);
-  const basketRing = groundRing(1.7, 0.14, 0xe8c84a, 0.4);
-  const basketRing2 = groundRing(2.35, 0.07, 0xffe08a, 0.32);
-  const basketBeam = beacon(0xe8c84a, 11);
-  const basketLabel = makeLabelSprite("BASKET", "#e8c84a");
-  basketLabel.position.set(0, 13.5, 0);
-  basketGroup.add(basketRing, basketRing2, basketBeam, basketLabel);
-  group.add(basketGroup);
+  // --- Baskets ---
+  const basketRings: THREE.Mesh[] = [];
+  const basketRing2s: THREE.Mesh[] = [];
+  const basketLabels: THREE.Sprite[] = [];
+  for (const spot of baskets) {
+    const basketY = sampleHeight(spot.x, spot.z);
+    const basketGroup = new THREE.Group();
+    basketGroup.position.set(spot.x, basketY, spot.z);
+    const basketRing = groundRing(1.7, 0.14, 0xe8c84a, 0.4);
+    const basketRing2 = groundRing(2.35, 0.07, 0xffe08a, 0.32);
+    const basketBeam = beacon(0xe8c84a, 11);
+    const basketLabel = makeLabelSprite("BASKET", "#e8c84a");
+    basketLabel.position.set(0, 13.5, 0);
+    basketGroup.add(basketRing, basketRing2, basketBeam, basketLabel);
+    group.add(basketGroup);
+    basketRings.push(basketRing);
+    basketRing2s.push(basketRing2);
+    basketLabels.push(basketLabel);
+  }
 
   const tick = (time: number) => {
     const pulse = 1 + Math.sin(time * 2.4) * 0.06;
     teeRing.scale.set(pulse, pulse, pulse);
     teeSq.scale.setScalar(pulse);
-    basketRing.scale.set(pulse, pulse, 1);
-    basketRing2.scale.set(2 - pulse, 2 - pulse, 1);
     const bob = Math.sin(time * 1.8) * 0.35;
     teeLabel.position.y = 11.5 + bob;
-    basketLabel.position.y = 13.5 + bob;
+    for (let i = 0; i < basketRings.length; i++) {
+      basketRings[i].scale.set(pulse, pulse, 1);
+      basketRing2s[i].scale.set(2 - pulse, 2 - pulse, 1);
+      basketLabels[i].position.y = 13.5 + bob;
+    }
   };
 
   const dispose = () => {
@@ -221,8 +233,8 @@ export function createBirdsEyeStation(
 
   // Perpendicular in XZ (left of tee→basket) so the hole reads ahead, not underfoot
   const side = new THREE.Vector3(-fairway.z, 0, fairway.x);
-  const sideDist = Math.min(38, Math.max(26, span * 0.75));
-  const height = 13;
+  const sideDist = Math.min(90, Math.max(26, span * 0.55));
+  const height = Math.min(42, Math.max(13, span * 0.22));
 
   const groundY = sampleHeight(mid.x, mid.z);
   const position = new THREE.Vector3(

@@ -43,9 +43,15 @@ export class OverviewHud {
     this.basketBtn.addEventListener("click", this.onBasketClick);
   }
 
-  show(opts: { name: string; hole: number; par: number }) {
+  show(opts: {
+    name: string;
+    hole: number;
+    par: number;
+    meta?: string;
+  }) {
     this.titleEl.textContent = opts.name;
-    this.metaEl.textContent = `Hole ${opts.hole} · Par ${opts.par}`;
+    this.metaEl.textContent =
+      opts.meta ?? `Hole ${opts.hole} · Par ${opts.par}`;
     this.setFocus("tee");
     this.root.classList.remove("hidden");
     this.root.setAttribute("aria-hidden", "false");

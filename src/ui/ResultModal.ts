@@ -1,5 +1,6 @@
 export type ResultModalOptions = {
   onBackToMenu: () => void;
+  onPlayAgain: () => void;
 };
 
 export class ResultModal {
@@ -13,6 +14,12 @@ export class ResultModal {
     this.titleEl = document.getElementById("result-title")!;
     this.detailEl = document.getElementById("result-detail")!;
     this.unlockEl = document.getElementById("result-unlock")!;
+    document
+      .getElementById("result-again")!
+      .addEventListener("click", () => {
+        this.hide();
+        this.options.onPlayAgain();
+      });
     document
       .getElementById("result-menu")!
       .addEventListener("click", () => {

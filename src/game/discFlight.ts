@@ -266,9 +266,12 @@ export class DiscFlight {
   }
 }
 
-/** Same power curve as demo: (power/10)^0.6 * maxVelocity */
+/**
+ * Power → release speed. Soft / medium swipes land in the midrange band;
+ * hitting maxVelocity (~22 m/s) needs a near-max power swipe.
+ */
 export function getThrowVelocity(power: number, maxVelocity = 22): number {
   const normalizedPower = Math.min(10, Math.max(0, power)) / 10;
-  const weightedPower = normalizedPower ** 0.6;
+  const weightedPower = normalizedPower ** 1.65;
   return weightedPower * maxVelocity;
 }

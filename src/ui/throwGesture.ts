@@ -22,7 +22,8 @@ export function evaluateScreenThrow(
 
   const dt = Math.max(16, end.t - start.t);
   const speedPxPerMs = dist / dt;
-  const power = Math.min(10, Math.max(1, speedPxPerMs * 5.5));
+  // Lower gain so power 10 (→ ~22 m/s) needs a very fast swipe; soft swipes stay gentle
+  const power = Math.min(10, Math.max(0.4, speedPxPerMs * 3.15));
   const lateral = Math.max(-1, Math.min(1, dx / (viewW * 0.35)));
   const roll = -lateral * 0.35;
   const pitch = Math.min(0.15, Math.max(0, (dy / Math.max(viewH, 1)) * 0.12));
